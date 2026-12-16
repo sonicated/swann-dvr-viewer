@@ -39,7 +39,10 @@ struct Api {
     set_format_callbacks: unsafe extern "C" fn(*mut Player, SetupCb, Option<CleanupCb>),
 }
 
+#[cfg(windows)]
 const LIBVLC: &str = r"C:\Program Files\VideoLAN\VLC\libvlc.dll";
+#[cfg(not(windows))]
+const LIBVLC: &str = "libvlc.so.5";
 
 fn api() -> Result<&'static Api, String> {
     static API: OnceLock<Result<Api, String>> = OnceLock::new();
@@ -57,7 +60,7 @@ unsafe fn load() -> Result<Api, String> {
     .map_err(|e| format!("load libvlc: {e}"))?
     .into();
     #[cfg(not(windows))]
-    let lib = libloading::Library::new("libvlc.so.5").map_err(|e| format!("load libvlc: {e}"))?;
+    let lib = libloading::Library::new(LIBVLC).map_err(|e| format!("load libvlc: {e}"))?;
     macro_rules! sym {
         ($name:literal) => {
             *lib.get($name)
