@@ -28,7 +28,7 @@ live RTSP. FFmpeg and OpenH264 do this naturally; libVLC needs its memory-input 
 | ffmpeg (retina → ffmpeg pipe) | 27.5% | **0** after first frame | 1.7–2.4 s | Spike bug: the pipe stalled after the first frame (fixed, see correction) |
 
 Texture upload is about 1–1.5 ms per 704×480 frame. Stopping all four streams takes about 0.5 s.
-The CPU figures above predate the fixes and need re-measuring.
+The CPU figures above predate the fixes; see the re-measured table below.
 
 **Correction (diagnostic counters added later the same day):** the sub stream really runs at
 about **4 fps**. Over both TCP and UDP, retina receives about 4.1 access units per second of
@@ -63,6 +63,20 @@ picture). VLC pays it about 14 times a second per stream because libVLC 3 redisp
 picture, and its callback also clones and swizzles each one, so its figure is inflated. Even
 allowing for that, VLC costs several times more CPU than the other two.
 
+### Latency observed side by side (`--compare`, CH1 sub, all three engines at once)
+
+Watched by eye against the DVR's on-screen clock in each tile:
+
+| Engine | Observed lag |
+|---|---|
+| rust (retina + OpenH264) | No visible lag (reference) |
+| ffmpeg pipe | No visible lag relative to rust |
+| vlc, network-caching 1500 ms | Constantly about **3 s** behind |
+
+The ffmpeg result does not match its measured 1.5 s pipeline delay. That figure may be a
+measurement artefact in the spike (how sent access units are paired with returned pictures);
+it was not investigated further because the in-process FFmpeg bindings would replace the pipe.
+
 ## Open issues (next steps)
 
 1. ~~rust engine at 3.9 fps~~: not a bug, the sub stream is configured at about 4 fps (see
@@ -74,9 +88,8 @@ allowing for that, VLC costs several times more CPU than the other two.
    LLVM/libclang plus an FFmpeg shared dev build installed; not installed on this machine yet.
 5. ~~vlc engine frozen after the first picture~~: fixed with `:network-caching=1500` (late
    picture dropping, see above). Cost: at least 1.5 s latency.
-3. Latency: only in-app pipeline delay is measured. For relative latency run
-   `media-spike --compare` (CH1 through all three engines side by side) and compare the DVR's
-   on-screen clock in each tile; for absolute, compare with the DVR's own monitor.
+3. ~~Latency~~: measured side by side with `media-spike --compare` (see above). VLC is about
+   3 s behind; rust and ffmpeg show no visible lag.
 4. Still to do for 4.2: seek on archive footage, audio (none advertised), portable packaging and
    licences (libVLC LGPL-2.1+, FFmpeg LGPL if built without GPL parts, OpenH264 BSD-2 source build).
 
