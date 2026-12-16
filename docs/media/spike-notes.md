@@ -50,6 +50,19 @@ is judged late and dropped. `:no-drop-late-frames :no-skip-frames` did not help;
 
 So VLC needs a buffer of at least about 1.5 s on this DVR, which adds that much latency.
 
+### CPU re-measured after the fixes (4 × sub, 30 s, spike process plus ffmpeg children)
+
+| Engine | CPU (one core = 100%) | Working set | Distinct pictures/s per stream | First frame |
+|---|---|---|---|---|
+| rust (retina + OpenH264) | 21.0% | 145 MB | 3.9 | 1.0–1.4 s |
+| ffmpeg pipe | 24.4% (18.2% spike + 6.4% ffmpeg) | 121 MB + children | 3.7 | 2.1–2.4 s |
+| vlc, network-caching 1500 ms | 105.6% | 325 MB | 3.5 | 2.2–2.8 s |
+
+All engines now include diagnostic overhead (a hash and two frame copies per published
+picture). VLC pays it about 14 times a second per stream because libVLC 3 redisplays the last
+picture, and its callback also clones and swizzles each one, so its figure is inflated. Even
+allowing for that, VLC costs several times more CPU than the other two.
+
 ## Open issues (next steps)
 
 1. ~~rust engine at 3.9 fps~~: not a bug, the sub stream is configured at about 4 fps (see
