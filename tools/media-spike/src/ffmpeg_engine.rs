@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use futures::StreamExt;
-use retina::client::{Credentials, PlayOptions, SessionOptions, SetupOptions, Transport};
+use retina::client::{Credentials, PlayOptions, SessionOptions, SetupOptions};
 use retina::codec::{CodecItem, ParametersRef};
 
 use crate::{h264, Rgba, StreamSpec, Tile};
@@ -18,11 +18,17 @@ use crate::{h264, Rgba, StreamSpec, Tile};
 pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
+    // ffmpeg gets no credentials, so its log holds no secrets.
+    let log_path =
+        std::env::temp_dir().join(format!("media-spike-ffmpeg-ch{:02}.log", spec.channel));
+    let stderr = std::fs::File::create(&log_path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
     let child = Command::new("ffmpeg")
         .args([
             "-hide_banner",
             "-loglevel",
-            "error",
+            "warning",
             "-fflags",
             "nobuffer",
             "-flags",
@@ -33,8 +39,15 @@ pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
             "0",
             "-f",
             "h264",
+            // Frame threading holds back one frame per thread; at 4 fps
+            // that is seconds of delay.
+            "-threads",
+            "1",
             "-i",
             "pipe:0",
+            // Emit every decoded frame; the raw input has no reliable rate.
+            "-fps_mode",
+            "passthrough",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -43,7 +56,7 @@ pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn();
     let mut child = match child {
         Ok(c) => c,
@@ -86,7 +99,7 @@ pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
             .enable_all()
             .build()
             .expect("runtime");
-        if let Err(e) = rt.block_on(run(spec, stdin, arrivals, dims, stop2)) {
+        if let Err(e) = rt.block_on(run(spec, stdin, arrivals, dims, stop2, tile_n.clone())) {
             tile_n.fail(e);
         }
     });
@@ -105,6 +118,7 @@ async fn run(
     arrivals: Arc<Mutex<std::collections::VecDeque<Instant>>>,
     dims: Arc<Mutex<Option<(usize, usize)>>>,
     stop: Arc<AtomicBool>,
+    tile: Arc<Tile>,
 ) -> Result<(), String> {
     let url = url::Url::parse(&spec.url()).map_err(|e| e.to_string())?;
     let opts = SessionOptions::default().creds(Some(Credentials {
@@ -122,7 +136,7 @@ async fn run(
     session
         .setup(
             vi,
-            SetupOptions::default().transport(Transport::Tcp(Default::default())),
+            SetupOptions::default().transport(spec.transport.clone()),
         )
         .await
         .map_err(|e| format!("setup: {e}"))?;
@@ -160,7 +174,8 @@ async fn run(
             if f.is_random_access_point() {
                 buf.extend_from_slice(&config);
             }
-            h264::avcc_to_annexb(f.data(), &mut buf);
+            let nals = h264::avcc_to_annexb(f.data(), &mut buf);
+            tile.note_access_unit(&f, nals);
             arrivals.lock().expect("arrivals").push_back(received);
             stdin
                 .write_all(&buf)

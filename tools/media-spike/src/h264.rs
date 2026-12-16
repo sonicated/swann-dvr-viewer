@@ -50,8 +50,9 @@ pub fn avcc_config_to_annexb(avcc: &[u8]) -> Vec<u8> {
     out
 }
 
-/// 4-byte length-prefixed NAL units to Annex-B.
-pub fn avcc_to_annexb(data: &[u8], out: &mut Vec<u8>) {
+/// 4-byte length-prefixed NAL units to Annex-B; returns the number appended.
+pub fn avcc_to_annexb(data: &[u8], out: &mut Vec<u8>) -> usize {
+    let mut n = 0;
     let mut i = 0;
     while i + 4 <= data.len() {
         let len = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
@@ -62,22 +63,35 @@ pub fn avcc_to_annexb(data: &[u8], out: &mut Vec<u8>) {
         out.extend_from_slice(&START);
         out.extend_from_slice(&data[i..i + len]);
         i += len;
+        n += 1;
     }
+    n
 }
 
 /// Decode one Annex-B access unit; returns the picture if one completed.
-pub fn decode_rgba(dec: &mut Decoder, annexb: &[u8]) -> Option<Rgba> {
+/// `pictures` and `errors` count decoder outputs and failures (diagnostics).
+pub fn decode_rgba(
+    dec: &mut Decoder,
+    annexb: &[u8],
+    pictures: &mut u64,
+    errors: &mut u64,
+) -> Option<Rgba> {
     let mut last = None;
     for nal in openh264::nal_units(annexb) {
-        if let Ok(Some(yuv)) = dec.decode(nal) {
-            let (w, h) = yuv.dimensions();
-            let mut data = vec![0u8; w * h * 4];
-            yuv.write_rgba8(&mut data);
-            last = Some(Rgba {
-                width: w,
-                height: h,
-                data,
-            });
+        match dec.decode(nal) {
+            Ok(Some(yuv)) => {
+                *pictures += 1;
+                let (w, h) = yuv.dimensions();
+                let mut data = vec![0u8; w * h * 4];
+                yuv.write_rgba8(&mut data);
+                last = Some(Rgba {
+                    width: w,
+                    height: h,
+                    data,
+                });
+            }
+            Ok(None) => {}
+            Err(_) => *errors += 1,
         }
     }
     last

@@ -4,7 +4,8 @@
 //! textures in a grid, then prints per-stream statistics and exits.
 //!
 //! ```text
-//! media-spike --engine rust|vlc|ffmpeg [--streams 4] [--stream 1] [--seconds 30]
+//! media-spike --engine rust|vlc|ffmpeg [--streams 4] [--stream 1] [--seconds 30] [--transport tcp|udp]
+//!             [--vlc-opt :option=value ...] [--vlc-log]   # libVLC diagnostics
 //! media-spike --compare [--seconds 60]     # CH1 sub stream through all three engines
 //! ```
 //!
@@ -37,6 +38,23 @@ pub struct Tile {
     pub latest: Mutex<Option<Rgba>>,
     pub decoded: AtomicU64,
     pub dropped: AtomicU64,
+    /// Diagnostics: access units received from RTSP, RTP packets reported
+    /// lost by retina, pictures the decoder output, and decoder errors.
+    pub received: AtomicU64,
+    pub lost: AtomicU64,
+    pub pictures: AtomicU64,
+    pub decode_errors: AtomicU64,
+    /// RTP media time of the newest access unit since the first, ms, and
+    /// total NAL units across all access units (diagnostics).
+    pub media_ms: AtomicU64,
+    pub nals: AtomicU64,
+    /// Published pictures whose content differs from the previous one.
+    pub distinct: AtomicU64,
+    last_hash: AtomicU64,
+    /// First and newest published pixels, to measure change without
+    /// looking at the footage (diagnostics).
+    first_px: Mutex<Option<Vec<u8>>>,
+    last_px: Mutex<Option<Vec<u8>>>,
     /// Sum of (frame received complete -> RGBA ready), microseconds.
     pub pipeline_us: AtomicU64,
     pub first_frame_ms: AtomicU64,
@@ -51,6 +69,16 @@ impl Tile {
             latest: Mutex::new(None),
             decoded: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+            received: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
+            pictures: AtomicU64::new(0),
+            decode_errors: AtomicU64::new(0),
+            media_ms: AtomicU64::new(0),
+            nals: AtomicU64::new(0),
+            distinct: AtomicU64::new(0),
+            last_hash: AtomicU64::new(0),
+            first_px: Mutex::new(None),
+            last_px: Mutex::new(None),
             pipeline_us: AtomicU64::new(0),
             first_frame_ms: AtomicU64::new(0),
             error: Mutex::new(None),
@@ -59,6 +87,22 @@ impl Tile {
 
     /// Publish a frame. `received` is when its compressed data was complete.
     pub fn publish(&self, frame: Rgba, received: Option<Instant>) {
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            frame.data.hash(&mut h);
+            h.finish()
+        };
+        if self.last_hash.swap(hash, Ordering::Relaxed) != hash {
+            self.distinct.fetch_add(1, Ordering::Relaxed);
+        }
+        {
+            let mut first = self.first_px.lock().expect("tile lock");
+            if first.is_none() {
+                *first = Some(frame.data.clone());
+            }
+        }
+        *self.last_px.lock().expect("tile lock") = Some(frame.data.clone());
         if self.decoded.fetch_add(1, Ordering::Relaxed) == 0 {
             let ms = self.opened.elapsed().as_millis() as u64;
             self.first_frame_ms.store(ms.max(1), Ordering::Relaxed);
@@ -76,6 +120,38 @@ impl Tile {
     pub fn fail(&self, e: String) {
         *self.error.lock().expect("tile lock") = Some(e);
     }
+
+    /// (mean luma of the newest frame, mean absolute RGB difference between
+    /// the first and newest frames), both 0-255.
+    fn change_stats(&self) -> Option<(f64, f64)> {
+        let first = self.first_px.lock().expect("tile lock");
+        let last = self.last_px.lock().expect("tile lock");
+        let (first, last) = (first.as_ref()?, last.as_ref()?);
+        let px = last.len() / 4;
+        if px == 0 {
+            return None;
+        }
+        let mut luma = 0u64;
+        let mut diff = 0u64;
+        for (i, p) in last.as_chunks::<4>().0.iter().enumerate() {
+            luma += (u64::from(p[0]) * 3 + u64::from(p[1]) * 6 + u64::from(p[2])) / 10;
+            if let Some(q) = first.get(i * 4..i * 4 + 3) {
+                for c in 0..3 {
+                    diff += u64::from(p[c].abs_diff(q[c]));
+                }
+            }
+        }
+        Some((luma as f64 / px as f64, diff as f64 / (px * 3) as f64))
+    }
+
+    /// Diagnostics for one received access unit.
+    pub fn note_access_unit(&self, f: &retina::codec::VideoFrame, nals: usize) {
+        self.received.fetch_add(1, Ordering::Relaxed);
+        self.lost.fetch_add(u64::from(f.loss()), Ordering::Relaxed);
+        self.nals.fetch_add(nals as u64, Ordering::Relaxed);
+        let ms = (f.timestamp().elapsed_secs() * 1000.0).max(0.0) as u64;
+        self.media_ms.fetch_max(ms, Ordering::Relaxed);
+    }
 }
 
 pub struct StreamSpec {
@@ -85,6 +161,10 @@ pub struct StreamSpec {
     pub stream: u8,
     pub user: String,
     pub password: String,
+    pub transport: retina::client::Transport,
+    /// Extra non-secret libVLC media options, and an optional libVLC log file.
+    pub vlc_opts: Vec<String>,
+    pub vlc_log: Option<std::path::PathBuf>,
 }
 
 impl StreamSpec {
@@ -173,9 +253,10 @@ impl eframe::App for App {
                         ui.set_min_size(cell);
                         let err = tile.error.lock().expect("tile lock").clone();
                         let caption = format!(
-                            "{}  decoded {}  shown {}{}",
+                            "{}  decoded {}  distinct {}  shown {}{}",
                             tile.label,
                             tile.decoded.load(Ordering::Relaxed),
+                            tile.distinct.load(Ordering::Relaxed),
                             self.uploads[i],
                             err.map(|e| format!("  ERROR {e}")).unwrap_or_default()
                         );
@@ -219,6 +300,30 @@ impl App {
                     pipe,
                     t.error.lock().expect("tile lock").clone().unwrap_or_else(|| "-".into()),
                 );
+                out += &format!(
+                    "{:<22} received {:>5} AUs  rtp lost {:>5}  decoder pictures {:>5}  decode errors {:>5}\n",
+                    "",
+                    t.received.load(Ordering::Relaxed),
+                    t.lost.load(Ordering::Relaxed),
+                    t.pictures.load(Ordering::Relaxed),
+                    t.decode_errors.load(Ordering::Relaxed),
+                );
+                let aus = t.received.load(Ordering::Relaxed);
+                let media = t.media_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+                out += &format!(
+                    "{:<22} rtp media time {:>6.1} s  ({:>5.1} AUs per media second)  NALs per AU {:>4.1}  distinct pictures {:>5}\n",
+                    "",
+                    media,
+                    aus as f64 / media.max(0.001),
+                    t.nals.load(Ordering::Relaxed) as f64 / aus.max(1) as f64,
+                    t.distinct.load(Ordering::Relaxed),
+                );
+                if let Some((luma, diff)) = t.change_stats() {
+                    out += &format!(
+                        "{:<22} newest frame mean luma {luma:>5.1}  first-vs-newest mean abs diff {diff:>5.2}\n",
+                        ""
+                    );
+                }
             }
             out += &format!(
                 "texture upload: {:.2} ms average over {total_uploads} uploads; run {secs:.1} s\n",
@@ -261,6 +366,18 @@ fn main() -> eframe::Result<()> {
     let seconds: u64 = arg(&args, "--seconds")
         .and_then(|v| v.parse().ok())
         .unwrap_or(30);
+    let transport: retina::client::Transport = arg(&args, "--transport")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_default();
+    let vlc_opts: Vec<String> = args
+        .windows(2)
+        .filter(|w| w[0] == "--vlc-opt")
+        .map(|w| w[1].clone())
+        .collect();
+    let vlc_log = args
+        .iter()
+        .any(|a| a == "--vlc-log")
+        .then(|| std::env::temp_dir().join("media-spike-vlc.log"));
     let host = local_secret("host").unwrap_or_else(|| "192.168.1.100".into());
     let user = local_secret("user").unwrap_or_else(|| "admin".into());
     let password = std::env::var("SWANN_PASSWORD")
@@ -287,6 +404,9 @@ fn main() -> eframe::Result<()> {
             stream,
             user: user.clone(),
             password: password.clone(),
+            transport: transport.clone(),
+            vlc_opts: vlc_opts.clone(),
+            vlc_log: vlc_log.clone(),
         };
         stoppers.push(start(eng, spec, tile.clone()));
         tiles.push(tile);

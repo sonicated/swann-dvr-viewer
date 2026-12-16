@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::StreamExt;
-use retina::client::{Credentials, PlayOptions, SessionOptions, SetupOptions, Transport};
+use retina::client::{Credentials, PlayOptions, SessionOptions, SetupOptions};
 use retina::codec::{CodecItem, ParametersRef};
 
 use crate::{h264, StreamSpec, Tile};
@@ -47,7 +47,7 @@ async fn run(spec: StreamSpec, tile: Arc<Tile>, stop: Arc<AtomicBool>) -> Result
     session
         .setup(
             vi,
-            SetupOptions::default().transport(Transport::Tcp(Default::default())),
+            SetupOptions::default().transport(spec.transport.clone()),
         )
         .await
         .map_err(|e| format!("setup: {e}"))?;
@@ -79,8 +79,13 @@ async fn run(spec: StreamSpec, tile: Arc<Tile>, stop: Arc<AtomicBool>) -> Result
             if f.is_random_access_point() {
                 buf.extend_from_slice(&config);
             }
-            h264::avcc_to_annexb(f.data(), &mut buf);
-            if let Some(rgba) = h264::decode_rgba(&mut dec, &buf) {
+            let nals = h264::avcc_to_annexb(f.data(), &mut buf);
+            tile.note_access_unit(&f, nals);
+            let (mut pictures, mut errors) = (0, 0);
+            let rgba = h264::decode_rgba(&mut dec, &buf, &mut pictures, &mut errors);
+            tile.pictures.fetch_add(pictures, Ordering::Relaxed);
+            tile.decode_errors.fetch_add(errors, Ordering::Relaxed);
+            if let Some(rgba) = rgba {
                 tile.publish(rgba, Some(received));
             }
         }

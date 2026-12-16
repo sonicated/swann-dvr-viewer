@@ -117,6 +117,11 @@ unsafe extern "C" fn lock(opaque: *mut c_void, planes: *mut *mut c_void) -> *mut
 
 unsafe extern "C" fn display(opaque: *mut c_void, _picture: *mut c_void) {
     let ctx = &mut *(opaque as *mut Ctx);
+    // Diagnostics: `received` counts display callbacks (libVLC 3 repeats the
+    // last picture about every 80 ms when nothing new arrives).
+    ctx.tile
+        .received
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // RV32 is B, G, R, X in memory; egui wants R, G, B, A.
     let mut data = ctx.buf.clone();
     for px in data.as_chunks_mut::<4>().0 {
@@ -160,7 +165,22 @@ pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
 
 unsafe fn open(spec: StreamSpec, tile: Arc<Tile>) -> Result<Handles, String> {
     let a = api()?;
-    let args = [c"--quiet", c"--no-audio", c"--no-video-title-show"];
+    let mut args: Vec<CString> = ["--quiet", "--no-audio", "--no-video-title-show"]
+        .iter()
+        .map(|s| CString::new(*s).expect("static arg"))
+        .collect();
+    if let Some(log) = &spec.vlc_log {
+        // Diagnostics only. The URL holds no credentials; the log stays in
+        // the temp directory and must not be shared unreviewed.
+        for s in [
+            "--file-logging".to_string(),
+            format!("--logfile={}", log.display()),
+            "--log-verbose=2".to_string(),
+        ] {
+            args.push(CString::new(s).map_err(|_| "bad log path".to_string())?);
+        }
+        args.retain(|s| s.as_bytes() != b"--quiet");
+    }
     let argv: Vec<*const c_char> = args.iter().map(|s| s.as_ptr()).collect();
     let inst = (a.new)(argv.len() as c_int, argv.as_ptr());
     if inst.is_null() {
@@ -172,12 +192,15 @@ unsafe fn open(spec: StreamSpec, tile: Arc<Tile>) -> Result<Handles, String> {
         (a.release)(inst);
         return Err("media_new_location failed".into());
     }
-    let opts = [
-        ":network-caching=300".to_string(),
+    let mut opts = vec![
+        // At 300 ms libVLC judges every picture of the 4 fps sub stream
+        // about 1.2 s late and drops it, freezing on the first one.
+        ":network-caching=1500".to_string(),
         ":rtsp-tcp".to_string(),
         format!(":rtsp-user={}", spec.user),
         format!(":rtsp-pwd={}", spec.password),
     ];
+    opts.extend(spec.vlc_opts.iter().cloned());
     for o in opts {
         let c = CString::new(o).map_err(|_| "bad option".to_string())?;
         (a.media_add_option)(media, c.as_ptr());

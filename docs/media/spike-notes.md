@@ -23,24 +23,44 @@ live RTSP. FFmpeg and OpenH264 do this naturally; libVLC needs its memory-input 
 
 | Engine | CPU (one core = 100%) | Frames/s per stream | First frame | Notes |
 |---|---|---|---|---|
-| rust (retina + OpenH264) | 23.5% | **3.9** | 0.4–2.1 s | Pipeline 2.6 ms. Rate is far below VLC's: frames are being lost, see open issues |
-| vlc (libVLC 3, callbacks) | 88.7% | 12.5 | 2.0–2.5 s | network-caching 300 ms; BGRA swap copy in callback |
-| ffmpeg (retina → ffmpeg pipe) | 27.5% | **0** after first frame | 1.7–2.4 s | Spike bug: the pipe stalls after the first frame |
+| rust (retina + OpenH264) | 23.5% | **3.9** | 0.4–2.1 s | Pipeline 2.6 ms. This is the real stream rate (see correction below) |
+| vlc (libVLC 3, callbacks) | 88.7% | 12.5 callbacks, 1 distinct picture | 2.0–2.5 s | network-caching 300 ms froze it (see correction); BGRA swap copy in callback |
+| ffmpeg (retina → ffmpeg pipe) | 27.5% | **0** after first frame | 1.7–2.4 s | Spike bug: the pipe stalled after the first frame (fixed, see correction) |
 
 Texture upload is about 1–1.5 ms per 704×480 frame. Stopping all four streams takes about 0.5 s.
+The CPU figures above predate the fixes and need re-measuring.
 
-So the sub stream runs at about 12.5 fps (VLC). The rust and ffmpeg numbers are spike bugs,
-not engine limits.
+**Correction (diagnostic counters added later the same day):** the sub stream really runs at
+about **4 fps**. Over both TCP and UDP, retina receives about 4.1 access units per second of
+RTP media time, with media time matching wall time, no RTP loss, no decode errors, and every
+picture distinct. The main stream on CH1 runs at 12.0 fps the same way. VLC's 12.5 "fps" is
+libVLC 3 redisplaying the last picture about every 80 ms: across about 240 display callbacks
+per stream, only **1 distinct picture** was seen. The libVLC log (`--vlc-log`) shows why:
+"picture is too late to be displayed (missing about 1200 ms)", then "more than 5 seconds of
+late video -> dropping frame". With 300 ms network caching every picture of the 4 fps stream
+is judged late and dropped. `:no-drop-late-frames :no-skip-frames` did not help;
+**`:network-caching=1500` fixes it** and is now the spike default.
+
+| Engine (4 × sub) | Distinct pictures/s | Pipeline delay | Notes |
+|---|---|---|---|
+| rust (retina + OpenH264) | 3.9 | 1.9 ms | Matches the stream rate; not a bug |
+| ffmpeg pipe, `-fps_mode passthrough` | 3.5 | about 1.5 s | Stall fixed; about 6 frames held back, cause open (`-threads 1` made no difference) |
+| vlc, network-caching 300 ms | 0.05 (1 picture) | n/a | Frozen; 12 callbacks/s are repeats |
+| vlc, network-caching 1500 ms | 3.6 | at least 1.5 s (buffer) | Works; frames change (first-vs-newest pixel difference 2–13 on 0–255) |
+
+So VLC needs a buffer of at least about 1.5 s on this DVR, which adds that much latency.
 
 ## Open issues (next steps)
 
-1. **rust engine at 3.9 fps:** probably `decode_rgba` feeding OpenH264 a whole access unit per
-   call and only keeping the last picture, or retina frames with `loss` being dropped. Count
-   frames received vs decoded to find out.
-2. **ffmpeg pipe stalls:** probably ffmpeg buffering its input or output; try
-   `-flush_packets 1`, `-avioflags direct` or reading with a frame-size-independent loop. The real
-   candidate is in-process FFmpeg bindings (`ffmpeg-next`), which need LLVM/libclang plus an FFmpeg
-   shared dev build installed; not installed on this machine yet.
+1. ~~rust engine at 3.9 fps~~: not a bug, the sub stream is configured at about 4 fps (see
+   above). The DVR's sub-stream frame rate could be raised in its own settings, but the viewer
+   must not change DVR configuration.
+2. ~~ffmpeg pipe stalls~~: fixed with `-fps_mode passthrough`. FFmpeg's default constant-rate
+   output dropped the frames of a raw stream with no reliable rate. About 1.5 s delay remains.
+   The real candidate is still in-process FFmpeg bindings (`ffmpeg-next`), which need
+   LLVM/libclang plus an FFmpeg shared dev build installed; not installed on this machine yet.
+5. ~~vlc engine frozen after the first picture~~: fixed with `:network-caching=1500` (late
+   picture dropping, see above). Cost: at least 1.5 s latency.
 3. Latency: only in-app pipeline delay is measured. For relative latency run
    `media-spike --compare` (CH1 through all three engines side by side) and compare the DVR's
    on-screen clock in each tile; for absolute, compare with the DVR's own monitor.
@@ -54,6 +74,7 @@ path for the vlc engine, and `ffmpeg` on PATH for the ffmpeg engine.
 
 ```
 cargo build --release -p media-spike
-target/release/media-spike --engine rust --streams 4 --stream 1 --seconds 30
+target/release/media-spike --engine rust --streams 4 --stream 1 --seconds 30 [--transport udp]
+target/release/media-spike --engine vlc --vlc-log [--vlc-opt :network-caching=1500]
 target/release/decode_bench <file.h264>
 ```

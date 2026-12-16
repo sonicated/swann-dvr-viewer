@@ -2,7 +2,7 @@
 
 - [x] 1.1 Create the Cargo workspace (`apps/viewer`, `crates/recorder-core`, `crates/swann`, `crates/media`, `crates/test-support`, `tools/probe`, `docs/protocol`) with locked dependencies; verify `cargo build --workspace` succeeds
 - [x] 1.2 Add `.gitignore` entries and a pre-commit/CI check blocking captures, credentials and footage; verify a test file in the capture directory is rejected
-- [ ] 1.3 Add CI matrix (Windows, Linux) running `cargo fmt --check`, `clippy -D warnings` and `cargo test`; verify both jobs pass on a clean branch
+- [x] 1.3 Add CI matrix (Windows, Linux) running `cargo fmt --check`, `clippy -D warnings` and `cargo test`; verify both jobs pass on a clean branch
 
 ## 2. Core models and backend trait
 
