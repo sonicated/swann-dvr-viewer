@@ -21,7 +21,7 @@
 
 ## 4. Media engine spike
 
-- [ ] 4.1 Prototype libVLC and FFmpeg-based pipelines rendering RTSP into egui textures; verify measured latency, CPU and four-stream behavior are recorded for each
+- [ ] 4.1 Prototype libVLC, FFmpeg-based and Rust (retina + OpenH264) pipelines rendering RTSP into egui textures; verify measured latency, CPU and four-stream behavior are recorded for each
 - [ ] 4.2 Check seek, audio, portable packaging and redistribution licence of each candidate; verify a decision record names the chosen engine
 - [ ] 4.3 Implement the `media` crate API (open, play, pause, seek, stop, frame handoff, hardware decode with software fallback); verify unit/integration tests with a local sample stream and that stop releases all resources
 
