@@ -1,0 +1,13 @@
+/target
+# Never commit credentials, captures or footage (see openspec design decision 9)
+/captures/
+*.pcap
+*.pcapng
+*.har
+*.dav
+*.h264
+*.h265
+*.mp4
+*.avi
+.env
+*.local.toml

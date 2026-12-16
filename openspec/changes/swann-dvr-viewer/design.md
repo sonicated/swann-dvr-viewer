@@ -1,0 +1,46 @@
+## Context
+
+Greenfield repository; no existing code or specs. Live RTSP is confirmed on `rtsp://<host>:554/ch01/0` for four channels. The DVR's archive search/replay interface is unverified: the official Swann VMS 2.15.0 (Windows) can do it, the Swann V8 firmware uses a proprietary client interface (client port 9000, HTTP 85), and pyswann research on related hardware is unproven for the DVR8-4980. See proposal.md for motivation and the specs for requirements.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Ship live viewing early and independently of archive work.
+- Isolate everything recorder-specific behind a backend trait so the unverified archive protocol cannot leak into UI or media code.
+- Make "not yet verified" a first-class, visible state rather than faked success.
+
+**Non-Goals:**
+- Committing to a wire protocol before M0 evidence exists.
+- Multi-recorder support, remote/internet access, export polish (M4).
+
+## Decisions
+
+1. **Cargo workspace with a backend trait (`recorder-core`)** mirroring the conceptual `RecorderBackend` contract; `swann` implements it, `test-support` provides a labelled mock. Alternative: one crate with modules, rejected because the protocol layer needs fuzz/fixture testing and a hard dependency boundary from the GUI.
+2. **Two-track delivery**: Track A (live RTSP viewer, mock-backed Recordings UI) proceeds in parallel with Track B (M0 discovery → probe CLI → real `swann` backend). A hard gate: M2 sign-off and release require Track B's hardware acceptance. Alternative: serial delivery, rejected because live is already known to work and gives early value.
+3. **GUI: egui/eframe; async: Tokio.** Backend calls run on Tokio tasks with deadlines and cancellation tokens and report to the UI through channels; the UI thread never blocks. Alternative: Tauri/Qt, rejected for footprint and packaging weight.
+4. **Media engine decided by spike, behind the `media` crate API** (open source, play/pause/seek, frame/texture handoff, stop). Candidates: libVLC and FFmpeg bindings. Criteria: RTSP latency, embedding into egui (texture upload), seek on DVR footage, audio, portable packaging and licence (LGPL redistribution). An external player process is allowed only as a proof of concept and must not receive credentials in arguments.
+5. **Live pipeline**: one independent decoder/stream state per tile, bounded frame queues that drop stale frames, no decoding of hidden tiles, staggered start with bounded concurrency, per-tile state machine (Connecting → Live → Stale → Reconnecting → Offline/Error) with exponential backoff, and auth/permission errors as terminal states. Sub stream `/1` is assumed only until verified in M0 step 1; auto quality selection stays disabled for any variant not verified.
+6. **Credentials passed out-of-band**: RTSP descriptors keep credentials separate from the URL and the media layer injects them in-process. If the engine can only take userinfo URLs, they are built in memory, never logged or persisted, and log redaction is enforced by a tracing layer plus tests. Secrets use the OS keyring crate, opt-in, no plaintext fallback.
+7. **Search orchestration in `recorder-core`**, independent of protocol: a query planner splits channel × time into windows sized from verified limits, runs one or two concurrent requests, dedups by backend ID (composite fallback documented per firmware), detects repeated cursors, and tags every page `Complete` or `Partial(reason)`. Completeness is computed, never assumed. Results live in an in-memory store feeding a virtualized table; time is stored as UTC with the recorder zone (chrono-tz) kept for display and DST disambiguation.
+8. **Playback source abstraction**: `PlaybackSource` is either a replay stream or a bounded byte stream / temp file. The temp-file path uses a protected per-user directory, size cap, progress and cancel, deletion on close, and startup sweep. Which variant applies is decided by M0.
+9. **Protocol discovery workflow** follows the ordered steps in the protocol-discovery spec. Captures are kept outside the repo (git-ignored directory and pre-commit check), only sanitized synthetic fixtures are committed, and findings land in `docs/protocol` with a firmware matrix. Parsers use checked arithmetic, length caps and fuzz/truncation tests because all DVR data is untrusted. Reuse of pyswann code is gated on a licence review.
+10. **Distribution**: portable ZIP/tar.gz built in CI matrix (Windows, Linux) with fmt, clippy and tests; media libraries bundled beside the executable with licence notices.
+
+## Risks / Trade-offs
+
+- [Archive interface proves unreachable or proprietary-only] → M0 reports the blocker; Live View ships; Recordings stays mock-labelled and release is blocked, per the spec.
+- [Eight simultaneous streams exceed DVR or CPU limits] → Verify capacity in M0; bound concurrency; hardware decode with software fallback; physical eight-stream test marked outstanding if hardware is absent.
+- [Media engine integration into egui is awkward (frame copy cost)] → Early spike with 4×sub-stream load; reuse textures; fall back to the alternative engine.
+- [LGPL/GPL redistribution obligations] → Licence review before choosing; dynamic linking with notices.
+- [Time-zone/DST errors misplace clips] → UTC internal model, explicit ambiguity handling, fixtures around BST transitions, hardware test 4.
+- [Firmware variation] → Capability probing and a documented firmware matrix; unsupported firmware yields a distinct message.
+
+## Migration Plan
+
+Not applicable (new application). Rollback is not deploying releases; the application never modifies the DVR.
+
+## Open Questions
+
+- Exact firmware version and archive transport (resolved by M0; shapes only the `swann` crate, not the specs).
+- Whether event metadata, seek and archive bounds are exposed (the specs already require honest degradation).
+- Windows code-signing certificate availability.
