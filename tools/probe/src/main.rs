@@ -4,6 +4,7 @@
 //! `SWANN_PASSWORD` environment variable or a no-echo prompt and are never
 //! printed; RTSP URLs are built without credentials.
 
+mod archive;
 mod rtsp;
 
 use std::io::{Read, Write};
@@ -21,10 +22,12 @@ struct Args {
     channels: Vec<ChannelId>,
 }
 
-fn usage() -> ! {
+pub(crate) fn usage() -> ! {
     eprintln!(
         "usage: probe live [--host H] [--rtsp-port 554] [--http-port 85] [--user admin]\n\
          \x20                 [--channels 1-8|1,2,3] [--seconds 10]\n\
+         \x20      probe archive [--host H] [--port 9000] [--user admin] [--channel 1]\n\
+         \x20                 [--date YYYY-MM-DD] [--download N] [--replay N]\n\
          password: SWANN_PASSWORD env var, otherwise prompted (not echoed)"
     );
     std::process::exit(2)
@@ -43,16 +46,13 @@ fn parse_channels(s: &str) -> Vec<ChannelId> {
 }
 
 fn parse_args() -> Args {
-    let mut it = std::env::args().skip(1);
-    if it.next().as_deref() != Some("live") {
-        usage();
-    }
+    let mut it = std::env::args().skip(2);
     let d = ConnectionConfig::default();
     let mut a = Args {
         host: d.host,
         rtsp_port: d.rtsp_port,
         http_port: d.http_port,
-        user: "admin".into(),
+        user: local_secret("user").unwrap_or_else(|| "admin".into()),
         seconds: 10,
         channels: ChannelId::all().collect(),
     };
@@ -71,8 +71,33 @@ fn parse_args() -> Args {
     a
 }
 
-fn password() -> String {
+/// Git-ignored local secrets file read by the probe (see probe.local.toml.example).
+pub(crate) const SECRETS_FILE: &str = "probe.local.toml";
+
+/// Value of `key = "..."` from the local secrets file, if present and non-empty.
+pub(crate) fn local_secret(key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(SECRETS_FILE).ok()?;
+    text.lines().find_map(|line| {
+        let (k, v) = line.split_once('=')?;
+        if k.trim() != key {
+            return None;
+        }
+        let v = v.trim();
+        let v = v
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(v);
+        (!v.is_empty()).then(|| v.to_string())
+    })
+}
+
+/// Password from `SWANN_PASSWORD`, then `probe.local.toml`, then a no-echo prompt.
+pub(crate) fn password() -> String {
     if let Ok(p) = std::env::var("SWANN_PASSWORD") {
+        return p;
+    }
+    if let Some(p) = local_secret("password") {
+        eprintln!("(password read from {SECRETS_FILE})");
         return p;
     }
     rpassword::prompt_password("DVR password (not shown): ").unwrap_or_else(|e| {
@@ -290,6 +315,14 @@ fn concurrent(a: &Args, pass: &str, quality: StreamQuality, chans: &[ChannelId])
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("live") => live_main(),
+        Some("archive") => archive::main(),
+        _ => usage(),
+    }
+}
+
+fn live_main() {
     let a = parse_args();
     let pass = password();
     let cfg = ConnectionConfig {

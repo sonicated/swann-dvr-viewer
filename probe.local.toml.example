@@ -1,0 +1,5 @@
+# Copy to probe.local.toml (git-ignored and blocked by the pre-commit check)
+# and fill in. Used only by the development probe (tools/probe).
+# Plain text on disk: keep it on your own machine only.
+user = "admin"
+password = "your-dvr-password"

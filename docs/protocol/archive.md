@@ -98,7 +98,7 @@ Reply (version 0): N × 48-byte records:
 | 0 | 4 | u32 record length | 48 |
 | 4 | 8 | DateTime start | 2026-01-02 10:00:00 |
 | 12 | 8 | DateTime end | 2026-01-02 10:00:40 |
-| 20 | 4 | bytes `00 00 00 01`: unknown (channel/type?) | |
+| 20 | 4 | bytes `00 00 01 00`: unknown (channel/type?) | |
 | 24 | 4 | u32 **size in bytes** | about 30 MB for a 40 s main-stream clip |
 | 28 | 4 | u16 file number, u8, u8 (storage location?) | |
 | 32 | 2 | u16 segment index within the file | |
@@ -120,7 +120,7 @@ Request (84 bytes, version 2):
 | 8 | u32 record-type mask `0xFFFFFFFF` |
 | 12 | DateTime start (where playback begins) |
 | 20 | DateTime end (VMS sent end of day) |
-| 64 | u32 `0xFFFFFFFF` (unknown) |
+| 68 | u32 `0xFFFFFFFF` (unknown) |
 
 - Replay is **by channel and time**, not by record ID. Playing a record means requesting from its
   start time.
@@ -128,13 +128,17 @@ Request (84 bytes, version 2):
   by reopening is the safe mechanism the spec allows.
 - VMS opened **three** connections per playback: one empty (opened and closed), one that received
   about 13 KB, and one that received the stream (about 23 MB over 20 s). The roles of the first two are unknown.
-- The client sent `122/121` and `122/122` with no payload during playback (for example 2 s and 9 s in).
-  Meaning unknown (pause/resume or flow control). To be determined in 3.6.
+- **`122/121` (no payload) on the media connection starts the flow.** Verified: without it the
+  recorder acks the 121 and then sends nothing. VMS also sent `122/122` and `122/121` again
+  during playback, probably pause and resume. To be confirmed in 3.6.
 
 ## Download: 131/0
 
 Request (100 bytes, version 2): seven `u32` (`0x18, session key, 0, 0x100, 0, 0, 0x4c`),
-then **the 48-byte search record verbatim**, then 8 unknown bytes and `u32 0x1c`.
+then **the search record without its leading length word** (44 bytes, offsets 28–71), 4 zero
+bytes, 8 bytes that VMS fills with what looks like a client pointer (**zero works**, verified),
+`u32 0x1c`, and zeros. Verified by the probe: our request is byte-identical to VMS's apart from
+the session key and those 8 bytes.
 The reply is an ack followed by media frames for the whole record at LAN speed (30 MB in under
 2 s). This is a strong basis for the playback spec's temporary-file fallback.
 
@@ -159,6 +163,22 @@ Request (12 bytes): `u32 channel index, u32 stream (0 main, 1 sub), u32 session 
 2. 439 (324-byte request after login), 626 and the 890 status replies are not decoded.
    890/611 is likely the per-channel status (video loss), which would fix live.md finding 1.
 3. The type and flag fields, paging limit, and roles of the extra replay connections are open for 3.6.
+
+## Probe verification (task 3.5), 2026-12-16
+
+`tools/probe archive`, run against the DVR (CH1, one known day):
+
+| Step | Result |
+|---|---|
+| Login (31) + client info (439) + start-up queries (890/611, 890/610, 211/502, 626) | OK. Session key changes per login. Acks match VMS (0, 1, 0, 1). The full firmware string `SRV8.1.0-20211216` is in the login reply |
+| Calendar (111/102) for the month | Same days as VMS |
+| Search (112/101) for the day | 16 records, matching the VMS session (same times, sizes and locators). Searching again from just after the last record found nothing new, so 16 was not a page limit this time |
+| Download (131) of the record VMS downloaded | 462 frames, 39 keyframes, 2560×1944, about 12 fps. Wire bytes 30,225,247, identical to VMS. Output is valid H.264 Annex-B (SPS/PPS/SEI/IDR). **The owner confirmed in VLC that the footage matches the VMS recording** |
+| Replay (121 + 122/121) from a record start | 150 frames read, 2560×1944 |
+
+Not yet established: whether 439 and the start-up queries are required (they were added while
+diagnosing the download offset bug), paging under load, the meaning of the type bytes, seek, and the
+replay's two extra connections.
 
 ## What this means for M0
 

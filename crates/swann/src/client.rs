@@ -1,0 +1,287 @@
+//! Minimal blocking client (used by the probe; the async backend comes later).
+//! Read-only: only login, heartbeat, calendar, search, replay and download.
+
+use std::io::Write;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::frame::{read_header, read_message, write_request, Message};
+use crate::media::{Frame, FrameReader};
+use crate::msg::{self, types, CalendarDay, DvrTime, RecordEntry};
+use crate::{proto, Error, Result};
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub struct Session {
+    addr: SocketAddr,
+    control: TcpStream,
+    seq: Arc<AtomicU32>,
+    pub session_key: u32,
+    /// Printable strings from the login reply (model/firmware identity).
+    pub identity: Vec<String>,
+    /// (type, subtype, ack, payload length) of each start-up status reply.
+    pub bootstrap: Vec<(u16, u16, u16, usize)>,
+}
+
+fn connect(addr: &SocketAddr) -> Result<TcpStream> {
+    let s = TcpStream::connect_timeout(addr, CONNECT_TIMEOUT)?;
+    s.set_read_timeout(Some(READ_TIMEOUT))?;
+    s.set_write_timeout(Some(READ_TIMEOUT))?;
+    s.set_nodelay(true)?;
+    Ok(s)
+}
+
+fn expect_reply(m: &Message, msg_type: u16, seq: u32) -> Result<()> {
+    if m.header.msg_type != msg_type {
+        return proto(format!(
+            "expected reply type {msg_type}, got {}",
+            m.header.msg_type
+        ));
+    }
+    if m.header.seq != seq {
+        return proto(format!("reply seq {} != request seq {seq}", m.header.seq));
+    }
+    if m.header.ack != 0 {
+        return Err(Error::Ack {
+            msg_type,
+            ack: m.header.ack,
+            meaning: "request rejected",
+        });
+    }
+    Ok(())
+}
+
+impl Session {
+    pub fn login(host: &str, port: u16, user: &str, pass: &str) -> Result<Self> {
+        let addr = (host, port)
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| Error::Protocol("address did not resolve".into()))?;
+        let mut control = connect(&addr)?;
+        let seq = Arc::new(AtomicU32::new(1));
+        let s = seq.fetch_add(1, Ordering::Relaxed);
+        write_request(
+            &mut control,
+            types::LOGIN,
+            0,
+            s,
+            &msg::login_payload(user, pass)?,
+        )?;
+        let reply = read_message(&mut control)?;
+        if reply.header.msg_type != types::LOGIN {
+            return proto(format!(
+                "unexpected login reply type {}",
+                reply.header.msg_type
+            ));
+        }
+        if reply.header.ack != 0 {
+            return Err(Error::Ack {
+                msg_type: types::LOGIN,
+                ack: reply.header.ack,
+                meaning: msg::login_ack_meaning(reply.header.ack),
+            });
+        }
+        // VMS registers itself as a client before any media request.
+        let s = seq.fetch_add(1, Ordering::Relaxed);
+        write_request(
+            &mut control,
+            types::CLIENT_INFO,
+            0,
+            s,
+            &msg::client_info_payload("VMS"),
+        )?;
+        let mut session = Self {
+            addr,
+            control,
+            seq,
+            session_key: msg::session_key(&reply.payload)?,
+            identity: msg::login_reply_strings(&reply.payload),
+            bootstrap: Vec::new(),
+        };
+        session.bootstrap()?;
+        Ok(session)
+    }
+
+    fn next_seq(&self) -> u32 {
+        self.seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Send a control request and return its reply, skipping unsolicited
+    /// messages (alarm reports, heartbeat replies) that arrive in between.
+    fn request(&mut self, msg_type: u16, subtype: u16, payload: &[u8]) -> Result<Message> {
+        let seq = self.next_seq();
+        write_request(&mut self.control, msg_type, subtype, seq, payload)?;
+        for _ in 0..64 {
+            let m = read_message(&mut self.control)?;
+            if m.header.msg_type == msg_type && m.header.seq == seq {
+                expect_reply(&m, msg_type, seq)?;
+                return Ok(m);
+            }
+        }
+        proto(format!("no reply to type {msg_type} after 64 messages"))
+    }
+
+    /// Send a request and return its reply whatever its ack.
+    fn request_any_ack(&mut self, msg_type: u16, subtype: u16, payload: &[u8]) -> Result<Message> {
+        let seq = self.next_seq();
+        write_request(&mut self.control, msg_type, subtype, seq, payload)?;
+        for _ in 0..64 {
+            let m = read_message(&mut self.control)?;
+            if m.header.msg_type == msg_type && m.header.seq == seq {
+                return Ok(m);
+            }
+        }
+        proto(format!("no reply to type {msg_type} after 64 messages"))
+    }
+
+    /// The empty status queries VMS sends straight after login (archive.md).
+    fn bootstrap(&mut self) -> Result<()> {
+        let steps = [
+            (types::STATUS, types::STATUS_CHANNELS),
+            (types::STATUS, types::STATUS_DEVICE),
+            (types::QUERY_PARAM, types::PARAM_SYSTEM_BASE),
+            (types::UNKNOWN_626, 0),
+        ];
+        for (t, sub) in steps {
+            let m = self.request_any_ack(t, sub, &[])?;
+            self.bootstrap.push((t, sub, m.header.ack, m.payload.len()));
+        }
+        Ok(())
+    }
+
+    pub fn heartbeat(&mut self) -> Result<()> {
+        let seq = self.next_seq();
+        write_request(&mut self.control, types::HEARTBEAT, 0, seq, &[])
+    }
+
+    pub fn calendar(
+        &mut self,
+        channel_mask: u32,
+        start: DvrTime,
+        end: DvrTime,
+    ) -> Result<Vec<CalendarDay>> {
+        let m = self.request(
+            types::CALENDAR,
+            types::CALENDAR_SUB,
+            &msg::calendar_payload(channel_mask, start, end),
+        )?;
+        msg::parse_calendar(&m.payload)
+    }
+
+    pub fn search(
+        &mut self,
+        channel_index: u32,
+        start: DvrTime,
+        end: DvrTime,
+    ) -> Result<Vec<RecordEntry>> {
+        let m = self.request(
+            types::SEARCH,
+            types::SEARCH_SUB,
+            &msg::search_payload(channel_index, start, end),
+        )?;
+        msg::parse_search(&m.payload)
+    }
+
+    fn open_media(&self, msg_type: u16, payload: &[u8]) -> Result<FrameReader<TcpStream>> {
+        let ctx =
+            |step: &str, e: Error| Error::Protocol(format!("media type {msg_type}: {step}: {e}"));
+        let mut s = connect(&self.addr).map_err(|e| ctx("connect", e))?;
+        let seq = self.next_seq();
+        write_request(&mut s, msg_type, 0, seq, payload).map_err(|e| ctx("send", e))?;
+        let h = read_header(&mut s).map_err(|e| ctx("awaiting ack", e))?;
+        if h.msg_type != msg_type || h.ack != 0 || h.payload_len != 0 {
+            return Err(Error::Ack {
+                msg_type,
+                ack: h.ack,
+                meaning: "media request rejected",
+            });
+        }
+        Ok(FrameReader::new(s))
+    }
+
+    /// Download one record, calling `on_frame` per frame. `max_bytes` bounds the transfer.
+    pub fn download(
+        &self,
+        rec: &RecordEntry,
+        context: u64,
+        max_bytes: u64,
+        mut on_frame: impl FnMut(&Frame) -> Result<()>,
+    ) -> Result<MediaStats> {
+        let r = self.open_media(
+            types::DOWNLOAD,
+            &msg::download_payload(self.session_key, rec, context),
+        )?;
+        pump(r, max_bytes, None, &mut on_frame)
+    }
+
+    /// Replay a channel from `start` for at most `max_frames` frames.
+    pub fn replay(
+        &self,
+        channel_index: u32,
+        start: DvrTime,
+        end: DvrTime,
+        max_frames: u64,
+        mut on_frame: impl FnMut(&Frame) -> Result<()>,
+    ) -> Result<MediaStats> {
+        let mut r = self.open_media(
+            types::REPLAY,
+            &msg::replay_payload(self.session_key, channel_index, start, end),
+        )?;
+        // The recorder sends nothing until the client starts the flow (122/121).
+        let seq = self.next_seq();
+        write_request(
+            r.get_mut(),
+            types::REPLAY_CONTROL,
+            types::REPLAY_START_SUB,
+            seq,
+            &[],
+        )?;
+        pump(r, u64::MAX, Some(max_frames), &mut on_frame)
+    }
+
+    pub fn close(mut self) {
+        let _ = self.control.flush();
+        let _ = self.control.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct MediaStats {
+    pub frames: u64,
+    pub keyframes: u64,
+    pub h264_bytes: u64,
+    pub wire_bytes: u64,
+    pub width: u16,
+    pub height: u16,
+    pub ended_by_marker: bool,
+    pub dropped_frames: u64,
+    pub stopped_early: bool,
+}
+
+fn pump(
+    mut r: FrameReader<TcpStream>,
+    max_bytes: u64,
+    max_frames: Option<u64>,
+    on_frame: &mut impl FnMut(&Frame) -> Result<()>,
+) -> Result<MediaStats> {
+    let mut st = MediaStats::default();
+    while let Some(f) = r.next_frame()? {
+        st.frames += 1;
+        st.keyframes += u64::from(f.kind == b'I');
+        st.h264_bytes += f.h264.len() as u64;
+        st.width = f.width;
+        st.height = f.height;
+        on_frame(&f)?;
+        if r.bytes_read > max_bytes || max_frames.is_some_and(|m| st.frames >= m) {
+            st.stopped_early = true;
+            break;
+        }
+    }
+    st.wire_bytes = r.bytes_read;
+    st.ended_by_marker = r.ended;
+    st.dropped_frames = r.dropped_frames;
+    Ok(st)
+}

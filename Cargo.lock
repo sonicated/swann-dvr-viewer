@@ -264,9 +264,11 @@ name = "probe"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "chrono",
  "md-5",
  "recorder-core",
  "rpassword",
+ "swann",
 ]
 
 [[package]]
@@ -390,6 +392,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 [[package]]
 name = "swann"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "syn"
