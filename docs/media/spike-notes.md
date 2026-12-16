@@ -1,7 +1,38 @@
-# Media engine spike (tasks 4.1/4.2): interim notes
+# Media engine spike (tasks 4.1/4.2)
 
 Work in progress, 2026-12-16. Development machine: a Windows 11 x64 laptop.
 Spike code: `tools/media-spike` (not shipped).
+
+## Decision (task 4.2): in-process Rust pipeline, retina + OpenH264
+
+Decided 2026-12-16 by the owner on the evidence below. Live RTSP uses the `retina` client;
+recordings use our own port-9000 client; both feed H.264 access units to an OpenH264 decoder
+behind the `media` crate API.
+
+| Criterion | rust (retina + OpenH264) | libVLC 3 | FFmpeg |
+|---|---|---|---|
+| Live latency | No visible lag | About 3 s behind (needs 1.5 s caching or it freezes) | No visible lag (pipe) |
+| CPU, 4 × sub | 21% of one core | 106% | 24% (pipe) |
+| Recordings (raw access units) | Native | Needs memory-input callbacks | Native |
+| Seek | Reopen the 121 replay at the new time (verified on the DVR, see `docs/protocol/archive.md`) and decode from its first keyframe; archive footage decodes with 0 errors | Same reopen, plus restarting the media player | Same reopen |
+| Audio | None advertised by the DVR, none needed; no audio decoder included | Yes | Yes |
+| Packaging | Statically linked into the executable; nothing to bundle | The libVLC runtime and its plugin directory beside the exe | FFmpeg shared libraries beside the exe; bindings need libclang to build |
+| Licence | OpenH264 BSD-2-Clause, `openh264` crate BSD-2-Clause, retina MIT/Apache-2.0 | LGPL-2.1+ (dynamic linking, notices, source offer) | LGPL-2.1+ only if built without GPL parts |
+| Hardware decode | No | Yes | Yes (QSV, D3D11VA, CUDA) |
+
+Consequences:
+
+- Software decode only. The main stream costs about 22 ms per frame (about 26% of one core at
+  12 fps) and is only decoded for an enlarged tile or playback; eight sub streams extrapolate to
+  about 42%. Hardware decode is not needed for the first release. The decoder sits behind a
+  trait so FFmpeg with hardware acceleration can be added later if it is.
+- Patents: Cisco's H.264 patent licence covers only Cisco's prebuilt OpenH264 binaries. The
+  `openh264` crate compiles the source by default, which that licence does not cover. Before
+  release, decide between this and the crate's `libloading` mode, which loads Cisco's binary
+  at run time (the app would download it from Cisco on first use).
+- The minimum Rust version for crates using `retina` and `eframe` 0.33 is 1.88 (as in the
+  spike), above the workspace's 1.82.
+- libVLC and the ffmpeg pipe are dropped. The spike keeps them only for comparison.
 
 A requirement found while planning: **recordings arrive as raw H.264 access units from our own
 port-9000 client**, not as a URL. The chosen engine must decode packets we hand it as well as
@@ -90,8 +121,7 @@ it was not investigated further because the in-process FFmpeg bindings would rep
    picture dropping, see above). Cost: at least 1.5 s latency.
 3. ~~Latency~~: measured side by side with `media-spike --compare` (see above). VLC is about
    3 s behind; rust and ffmpeg show no visible lag.
-4. Still to do for 4.2: seek on archive footage, audio (none advertised), portable packaging and
-   licences (libVLC LGPL-2.1+, FFmpeg LGPL if built without GPL parts, OpenH264 BSD-2 source build).
+4. ~~Still to do for 4.2~~: done, see the decision at the top.
 
 ## Running the spike
 
