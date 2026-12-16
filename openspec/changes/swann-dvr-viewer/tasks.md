@@ -14,7 +14,7 @@
 
 - [x] 3.1 Record exact DVR model, firmware and ports and verify live RTSP per channel (main/sub, codec, auth, 4 concurrent); verify results written to `docs/protocol/live.md`
 - [x] 3.2 Review Swann docs and pyswann source and licence; verify written notes on applicable mechanisms and reuse decision in `docs/protocol`
-- [ ] 3.3 Check ONVIF Profile G and other standard interfaces on the DVR; verify outcome (supported or not) is documented
+- [x] 3.3 Check ONVIF Profile G and other standard interfaces on the DVR; verify outcome (supported or not) is documented
 - [x] 3.4 If needed, characterize owner-authorized VMS search/play traffic on a test PC (redacted, private captures); verify a sanitized protocol note and synthetic fixtures exist and no raw capture is committed
 - [x] 3.5 Build the `tools/probe` CLI: authenticate, list one channel's recordings for a known day, retrieve or play one clip by returned ID; verify output matches the official VMS for that day
 - [x] 3.6 Validate paging/time limits, recording kinds, container/codec, session cleanup and seek support; verify the firmware matrix in `docs/protocol` is complete, or a blocker report is written and Track B is paused

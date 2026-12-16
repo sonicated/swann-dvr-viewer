@@ -184,8 +184,11 @@ treated as UTC.
 
 1. **Recorder clock:** the live frame clock read **+3601 s** against the PC clock (task 3.6). In
    December the UK is on GMT, so the recorder's wall clock appears to be one hour ahead: probably a
-   DST or time-zone setting on the DVR. The owner should check it. The app must not assume the PC
-   and recorder agree; it labels times as recorder time.
+   DST or time-zone setting on the DVR. The owner confirms the recorder clock is an hour ahead and
+   was never changed by them, so this is the recorder's own setting (factory time zone or DST rule).
+   The app must not assume the PC and recorder agree: it shows recorder wall-clock time, which is
+   what the DVR's own screen and VMS show, and should warn when the measured skew is large. Recheck
+   after the March BST change to see whether the offset follows DST.
 2. 439, 626 and the 890 status replies are not decoded and **not required** (below). 890/611
    contains channel names and is likely the per-channel status (video loss), which would fix
    live.md finding 1. To be decoded with live view work.
