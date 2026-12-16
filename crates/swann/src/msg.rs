@@ -247,6 +247,15 @@ pub fn download_payload(session_key: u32, rec: &RecordEntry, context: u64) -> Ve
     b
 }
 
+/// 71: live stream request (12 bytes).
+pub fn live_payload(channel_index: u32, stream: u32, session_key: u32) -> Vec<u8> {
+    let mut b = Vec::with_capacity(12);
+    b.extend(channel_index.to_le_bytes());
+    b.extend(stream.to_le_bytes());
+    b.extend(session_key.to_le_bytes());
+    b
+}
+
 /// 121: replay one channel from `start` (84 bytes).
 pub fn replay_payload(
     session_key: u32,

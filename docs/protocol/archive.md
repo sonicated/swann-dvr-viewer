@@ -76,7 +76,9 @@ Request (152 bytes, version 2):
 | 24 | zero | |
 
 Reply (version 0): a sequence of 12-byte entries `{u32 len = 12, u16 year, u8 month, u8 day,
-u32 flags}`, one per day **with** recordings. The meaning of `flags` is unknown.
+u32 flags}`, one per day **with** recordings. The meaning of `flags` is unknown: values vary
+from day to day (for example `0x01000000`, `0x01000028`) with the top byte always `0x01` so far.
+A range with no recordings is answered with **ack 1**, not an empty list (see "Empty results").
 
 ## Search: 112/101
 
@@ -104,10 +106,18 @@ Reply (version 0): N × 48-byte records:
 | 32 | 2 | u16 segment index within the file | |
 | 34 | 14 | zero | |
 
-- Observed: one request returned **16 records**. Whether 16 is a page limit is
-  **unknown**. Paging must be established in 3.6 before "complete" can be claimed.
-- All observed records were clips of about 40 s with identical type bytes. Whether the type is
-  motion, continuous or manual is unknown, so it is shown as Unknown until proven.
+- **No paging.** One request returns every matching record: 81 records for one busy channel-day
+  and 175 for a multi-day range, equal to the union of the per-day searches (task 3.6). There is no
+  cursor; a client that wants bounded requests splits by day itself.
+- **Overlap, inclusive at both ends.** A record is returned if `[rec.start, rec.end]` intersects
+  `[start, end]`, counting touching seconds: `[rec.start, rec.start]` and `[rec.end, rec.end + 60 s]`
+  both return it, `[rec.end + 1 s, …]` does not. A record spanning a day boundary therefore appears
+  in both days' searches; deduplicate on (channel, start, locator).
+- **Type mask (offset 20).** Only `0xFFFFFFFF` and bit 2 (`0x4`) were accepted; every other single
+  bit was rejected with ack 1. Bit 2 returned the same records as all-ones, and every record seen has
+  type bytes `00 00 01 00`. That fits "motion" (the owner's recorder records on motion) but it is not
+  proven, so the app shows the type as **Unknown** and offers no type filter on this firmware.
+- All observed records were clips of about 40 s.
 
 ## Replay: 121/0, control 122
 
@@ -124,13 +134,16 @@ Request (84 bytes, version 2):
 
 - Replay is **by channel and time**, not by record ID. Playing a record means requesting from its
   start time.
-- **Seek = a new 121 request** with a new start time, on new connections. Seeking
-  by reopening is the safe mechanism the spec allows.
+- **Seek = a new 121 request** with a new start time, on new connections. Verified: replay from
+  a record's start + 15 s delivers a first frame 15.0 s into the record.
+- Replay started in a gap (no recording at that time) skips to the start of the next record.
 - VMS opened **three** connections per playback: one empty (opened and closed), one that received
   about 13 KB, and one that received the stream (about 23 MB over 20 s). The roles of the first two are unknown.
 - **`122/121` (no payload) on the media connection starts the flow.** Verified: without it the
   recorder acks the 121 and then sends nothing. VMS also sent `122/122` and `122/121` again
-  during playback, probably pause and resume. To be confirmed in 3.6.
+  during playback, probably pause and resume (not needed by the app, which can stop and reopen).
+- Closing the connections ends the session: 12 replays opened and closed in a row and 2 replays
+  at once all succeeded, with no sign of leaked sessions on the recorder.
 
 ## Download: 131/0
 
@@ -153,16 +166,36 @@ Request (12 bytes): `u32 channel index, u32 stream (0 main, 1 sub), u32 session 
   **H.264 Annex-B** NAL units (SPS High profile observed).
 - The same format is used for live, replay and download. The VMS "MP4/AVI" export is therefore
   a client-side remux of this native stream.
-- The exact `RSFm` field layout (timestamps, frame type, audio) is to be decoded in 3.5/3.6.
+- `RSFm` header (40 bytes, LE): byte 4 frame kind (`'I'` keyframe, `'P'` delta), u32 payload
+  length at 12, **u64 timestamp in µs at 16**, u16 width at 32, u16 height at 34. Other fields unknown.
+- Chunk prefix: `u16 flags` (0 replay/download, 1 live), `u16 chunk_count`, `u32 frame_no`,
+  `u16 chunk_index`, `u16 len`. Chunks are 1400 bytes for replay/download, 8192 for live.
+  A chunk with `len = 0` ends the stream.
+
+### Timestamps
+
+The RSFm timestamp counts µs from the Unix epoch but holds the recorder's **local wall clock read as
+UTC**: a frame from a record that search reports as starting at 10:00:00 local carries
+10:00:00 "UTC" (measured offset +0.9 s, the first frame after the start second). Search times are
+local too. So both are converted with the configured recorder time zone (`RecorderClock`), never
+treated as UTC.
 
 ## Observations to follow up
 
-1. **Recorder clock:** records were returned with local times up to about 30 minutes **after** the
-   PC's clock at capture time. The DVR clock or time zone may be off. Check the DVR's
-   time setting, because it affects how results line up with the configured time zone.
-2. 439 (324-byte request after login), 626 and the 890 status replies are not decoded.
-   890/611 is likely the per-channel status (video loss), which would fix live.md finding 1.
-3. The type and flag fields, paging limit, and roles of the extra replay connections are open for 3.6.
+1. **Recorder clock:** the live frame clock read **+3601 s** against the PC clock (task 3.6). In
+   December the UK is on GMT, so the recorder's wall clock appears to be one hour ahead: probably a
+   DST or time-zone setting on the DVR. The owner should check it. The app must not assume the PC
+   and recorder agree; it labels times as recorder time.
+2. 439, 626 and the 890 status replies are not decoded and **not required** (below). 890/611
+   contains channel names and is likely the per-channel status (video loss), which would fix
+   live.md finding 1. To be decoded with live view work.
+3. Still open: calendar `flags`, the type bytes, and the roles of the extra replay connections.
+
+## Empty results
+
+Search and calendar answer "nothing found" with **ack 1** and no payload, the same ack that a
+rejected type mask gets. The client returns an empty list for ack 1 and an error for any other
+non-zero ack. A channel with no camera (CH5–8 on the test recorder) searches as empty.
 
 ## Probe verification (task 3.5), 2026-12-16
 
@@ -176,13 +209,29 @@ Request (12 bytes): `u32 channel index, u32 stream (0 main, 1 sub), u32 session 
 | Download (131) of the record VMS downloaded | 462 frames, 39 keyframes, 2560×1944, about 12 fps. Wire bytes 30,225,247, identical to VMS. Output is valid H.264 Annex-B (SPS/PPS/SEI/IDR). **The owner confirmed in VLC that the footage matches the VMS recording** |
 | Replay (121 + 122/121) from a record start | 150 frames read, 2560×1944 |
 
-Not yet established: whether 439 and the start-up queries are required (they were added while
-diagnosing the download offset bug), paging under load, the meaning of the type bytes, seek, and the
-replay's two extra connections.
+## Validation (task 3.6), 2026-12-16
+
+`tools/probe investigate`, read-only, against the same recorder:
+
+| Question | Finding |
+|---|---|
+| Paging | None. Up to 175 records in one reply; multi-day result = union of per-day results; a day-by-day traversal never repeated a record or stalled |
+| Boundaries | Overlap test, inclusive at both ends (Search section) |
+| Empty result | Ack 1, not an empty list |
+| Record kinds | Only one type seen; bit 2 is the only single-bit mask accepted. Shown as Unknown |
+| Calendar | Days only for channels with recordings; flags vary, meaning unknown |
+| Codec / container | H.264 Annex-B in RSFm frames, main 2560×1944 at about 10–12 fps, sub 704×480 |
+| Timestamps | Local wall clock encoded as UTC (Timestamps section) |
+| Seek | By reopening at a time: verified to the second. From a gap, playback starts at the next record |
+| Session cleanup | Closing connections is enough; 12 sequential and 2 concurrent replays all OK |
+| Start-up queries | **Not required**: login alone, then search and replay, works. The client now logs in without 439 and the 890/211/626 queries by default |
+
+Synthetic fixtures for these behaviours are unit tests in `crates/swann` (`client.rs`, `msg.rs`,
+`media.rs`); no captured bytes are committed.
 
 ## What this means for M0
 
 The mechanism is **identified**: authenticated archive search (calendar and per-day records),
 time-based replay with seek by reopen, and record download all exist over port 9000, with
-H.264 inside RSFm frames. Next is task 3.5: a read-only Rust probe that reproduces
-login → 111 → 112 → 121/131 for one known day and compares the results with VMS.
+H.264 inside RSFm frames. Tasks 3.5 and 3.6 reproduced and validated it from Rust; the M0 archive
+exit criterion is met for firmware 8.1.0-20211216.

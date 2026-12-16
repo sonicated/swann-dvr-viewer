@@ -13,4 +13,4 @@ evidence. Raw captures, credentials and footage never go in this repository.
 
 | Model | Firmware | Live RTSP | Archive search | Replay | Seek | Evidence |
 |---|---|---|---|---|---|---|
-| DVR8-4980 | 8.1.0-20211216 | Verified 2026-12-16 | Verified (111/112) | Verified (121 + 122/121; 131 download) | By reopen at time (observed, not yet probed) | live.md, archive.md |
+| DVR8-4980 | 8.1.0-20211216 | Verified 2026-12-16 | Verified (111/112; no paging, inclusive overlap, empty = ack 1) | Verified (121 + 122/121; 131 download) | By reopen at time (verified to the second) | live.md, archive.md |

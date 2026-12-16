@@ -5,6 +5,7 @@
 //! printed; RTSP URLs are built without credentials.
 
 mod archive;
+mod investigate;
 mod rtsp;
 
 use std::io::{Read, Write};
@@ -28,6 +29,7 @@ pub(crate) fn usage() -> ! {
          \x20                 [--channels 1-8|1,2,3] [--seconds 10]\n\
          \x20      probe archive [--host H] [--port 9000] [--user admin] [--channel 1]\n\
          \x20                 [--date YYYY-MM-DD] [--download N] [--replay N]\n\
+         \x20      probe investigate [--host H] [--port 9000] [--month YYYY-MM]\n\
          password: SWANN_PASSWORD env var, otherwise prompted (not echoed)"
     );
     std::process::exit(2)
@@ -318,6 +320,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("live") => live_main(),
         Some("archive") => archive::main(),
+        Some("investigate") => investigate::main(),
         _ => usage(),
     }
 }

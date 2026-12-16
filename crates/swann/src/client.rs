@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::frame::{read_header, read_message, write_request, Message};
+use crate::frame::{read_message, write_request, Message};
 use crate::media::{Frame, FrameReader};
 use crate::msg::{self, types, CalendarDay, DvrTime, RecordEntry};
 use crate::{proto, Error, Result};
@@ -24,6 +24,17 @@ pub struct Session {
     pub identity: Vec<String>,
     /// (type, subtype, ack, payload length) of each start-up status reply.
     pub bootstrap: Vec<(u16, u16, u16, usize)>,
+    /// Raw 890/611 reply (per-channel status; layout not yet decoded).
+    pub channel_status: Option<Vec<u8>>,
+}
+
+/// What to send after login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartUp {
+    /// 439 client info plus the status queries VMS sends (default).
+    Full,
+    /// Login only (used to test whether the extra steps are required).
+    LoginOnly,
 }
 
 fn connect(addr: &SocketAddr) -> Result<TcpStream> {
@@ -34,28 +45,35 @@ fn connect(addr: &SocketAddr) -> Result<TcpStream> {
     Ok(s)
 }
 
-fn expect_reply(m: &Message, msg_type: u16, seq: u32) -> Result<()> {
-    if m.header.msg_type != msg_type {
-        return proto(format!(
-            "expected reply type {msg_type}, got {}",
-            m.header.msg_type
-        ));
-    }
-    if m.header.seq != seq {
-        return proto(format!("reply seq {} != request seq {seq}", m.header.seq));
-    }
-    if m.header.ack != 0 {
-        return Err(Error::Ack {
+/// Ack 0 is a result, ack 1 is "nothing found" for search and calendar
+/// queries, anything else is an error.
+fn classify_query_reply(m: Message, msg_type: u16) -> Result<Option<Message>> {
+    match m.header.ack {
+        0 => Ok(Some(m)),
+        1 => Ok(None),
+        ack => Err(Error::Ack {
             msg_type,
-            ack: m.header.ack,
+            ack,
             meaning: "request rejected",
-        });
+        }),
     }
-    Ok(())
 }
 
 impl Session {
+    /// Log in without the VMS start-up queries, which the DVR does not need
+    /// (archive.md). Use [`Session::login_with`] and [`StartUp::Full`] to
+    /// also fetch the channel status block.
     pub fn login(host: &str, port: u16, user: &str, pass: &str) -> Result<Self> {
+        Self::login_with(host, port, user, pass, StartUp::LoginOnly)
+    }
+
+    pub fn login_with(
+        host: &str,
+        port: u16,
+        user: &str,
+        pass: &str,
+        startup: StartUp,
+    ) -> Result<Self> {
         let addr = (host, port)
             .to_socket_addrs()?
             .next()
@@ -84,15 +102,6 @@ impl Session {
                 meaning: msg::login_ack_meaning(reply.header.ack),
             });
         }
-        // VMS registers itself as a client before any media request.
-        let s = seq.fetch_add(1, Ordering::Relaxed);
-        write_request(
-            &mut control,
-            types::CLIENT_INFO,
-            0,
-            s,
-            &msg::client_info_payload("VMS"),
-        )?;
         let mut session = Self {
             addr,
             control,
@@ -100,8 +109,20 @@ impl Session {
             session_key: msg::session_key(&reply.payload)?,
             identity: msg::login_reply_strings(&reply.payload),
             bootstrap: Vec::new(),
+            channel_status: None,
         };
-        session.bootstrap()?;
+        if startup == StartUp::Full {
+            // VMS registers itself as a client, then sends empty status queries.
+            let s = session.next_seq();
+            write_request(
+                &mut session.control,
+                types::CLIENT_INFO,
+                0,
+                s,
+                &msg::client_info_payload("VMS"),
+            )?;
+            session.bootstrap()?;
+        }
         Ok(session)
     }
 
@@ -109,22 +130,8 @@ impl Session {
         self.seq.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Send a control request and return its reply, skipping unsolicited
-    /// messages (alarm reports, heartbeat replies) that arrive in between.
-    fn request(&mut self, msg_type: u16, subtype: u16, payload: &[u8]) -> Result<Message> {
-        let seq = self.next_seq();
-        write_request(&mut self.control, msg_type, subtype, seq, payload)?;
-        for _ in 0..64 {
-            let m = read_message(&mut self.control)?;
-            if m.header.msg_type == msg_type && m.header.seq == seq {
-                expect_reply(&m, msg_type, seq)?;
-                return Ok(m);
-            }
-        }
-        proto(format!("no reply to type {msg_type} after 64 messages"))
-    }
-
-    /// Send a request and return its reply whatever its ack.
+    /// Send a request and return its reply whatever its ack, skipping
+    /// unsolicited messages (alarm reports, heartbeat replies) in between.
     fn request_any_ack(&mut self, msg_type: u16, subtype: u16, payload: &[u8]) -> Result<Message> {
         let seq = self.next_seq();
         write_request(&mut self.control, msg_type, subtype, seq, payload)?;
@@ -148,6 +155,9 @@ impl Session {
         for (t, sub) in steps {
             let m = self.request_any_ack(t, sub, &[])?;
             self.bootstrap.push((t, sub, m.header.ack, m.payload.len()));
+            if (t, sub) == (types::STATUS, types::STATUS_CHANNELS) {
+                self.channel_status = Some(m.payload);
+            }
         }
         Ok(())
     }
@@ -157,32 +167,75 @@ impl Session {
         write_request(&mut self.control, types::HEARTBEAT, 0, seq, &[])
     }
 
+    /// Days with recordings. An empty result comes back as ack 1, which is
+    /// returned here as an empty list (archive.md, "Empty results").
     pub fn calendar(
         &mut self,
         channel_mask: u32,
         start: DvrTime,
         end: DvrTime,
     ) -> Result<Vec<CalendarDay>> {
-        let m = self.request(
-            types::CALENDAR,
-            types::CALENDAR_SUB,
-            &msg::calendar_payload(channel_mask, start, end),
-        )?;
-        msg::parse_calendar(&m.payload)
+        let payload = msg::calendar_payload(channel_mask, start, end);
+        match self.request_empty_ok(types::CALENDAR, types::CALENDAR_SUB, &payload)? {
+            Some(m) => msg::parse_calendar(&m.payload),
+            None => Ok(Vec::new()),
+        }
     }
 
+    /// Recordings on one channel (0-based index) overlapping `[start, end]`,
+    /// both ends inclusive. No paging: the DVR returns every match at once.
     pub fn search(
         &mut self,
         channel_index: u32,
         start: DvrTime,
         end: DvrTime,
     ) -> Result<Vec<RecordEntry>> {
-        let m = self.request(
-            types::SEARCH,
-            types::SEARCH_SUB,
-            &msg::search_payload(channel_index, start, end),
+        self.search_with_mask(channel_index, start, end, msg::ALL_TYPES)
+    }
+
+    /// As [`Session::search`] with an explicit type mask. On firmware
+    /// 8.1.0-20211216 only the default mask is accepted; other masks are
+    /// rejected with ack 1, which is indistinguishable from "no records".
+    pub fn search_with_mask(
+        &mut self,
+        channel_index: u32,
+        start: DvrTime,
+        end: DvrTime,
+        type_mask: u32,
+    ) -> Result<Vec<RecordEntry>> {
+        let mut p = msg::search_payload(channel_index, start, end);
+        p[20..24].copy_from_slice(&type_mask.to_le_bytes());
+        match self.request_empty_ok(types::SEARCH, types::SEARCH_SUB, &p)? {
+            Some(m) => msg::parse_search(&m.payload),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// A request whose "nothing found" answer is ack 1: `None` for that,
+    /// the reply for ack 0, an error otherwise.
+    fn request_empty_ok(
+        &mut self,
+        msg_type: u16,
+        subtype: u16,
+        payload: &[u8],
+    ) -> Result<Option<Message>> {
+        let m = self.request_any_ack(msg_type, subtype, payload)?;
+        classify_query_reply(m, msg_type)
+    }
+
+    /// Live stream over port 9000 (`stream` 0 = main, 1 = sub).
+    pub fn live(
+        &self,
+        channel_index: u32,
+        stream: u32,
+        max_frames: u64,
+        mut on_frame: impl FnMut(&Frame) -> Result<()>,
+    ) -> Result<MediaStats> {
+        let r = self.open_media(
+            types::LIVE,
+            &msg::live_payload(channel_index, stream, self.session_key),
         )?;
-        msg::parse_search(&m.payload)
+        pump(r, u64::MAX, Some(max_frames), &mut on_frame)
     }
 
     fn open_media(&self, msg_type: u16, payload: &[u8]) -> Result<FrameReader<TcpStream>> {
@@ -191,8 +244,9 @@ impl Session {
         let mut s = connect(&self.addr).map_err(|e| ctx("connect", e))?;
         let seq = self.next_seq();
         write_request(&mut s, msg_type, 0, seq, payload).map_err(|e| ctx("send", e))?;
-        let h = read_header(&mut s).map_err(|e| ctx("awaiting ack", e))?;
-        if h.msg_type != msg_type || h.ack != 0 || h.payload_len != 0 {
+        let m = read_message(&mut s).map_err(|e| ctx("awaiting ack", e))?;
+        let h = m.header;
+        if h.msg_type != msg_type || h.ack != 0 {
             return Err(Error::Ack {
                 msg_type,
                 ack: h.ack,
@@ -284,4 +338,39 @@ fn pump(
     st.ended_by_marker = r.ended;
     st.dropped_frames = r.dropped_frames;
     Ok(st)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Header;
+
+    fn reply(ack: u16) -> Message {
+        Message {
+            header: Header {
+                version: 0,
+                extension_words: 0,
+                ack,
+                msg_type: types::SEARCH,
+                subtype: types::SEARCH_SUB,
+                payload_len: 0,
+                seq: 7,
+            },
+            payload: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn query_ack_1_means_empty() {
+        assert!(classify_query_reply(reply(0), types::SEARCH)
+            .expect("ack 0")
+            .is_some());
+        assert!(classify_query_reply(reply(1), types::SEARCH)
+            .expect("ack 1")
+            .is_none());
+        assert!(matches!(
+            classify_query_reply(reply(11), types::SEARCH),
+            Err(Error::Ack { ack: 11, .. })
+        ));
+    }
 }

@@ -17,7 +17,7 @@
 - [ ] 3.3 Check ONVIF Profile G and other standard interfaces on the DVR; verify outcome (supported or not) is documented
 - [x] 3.4 If needed, characterize owner-authorized VMS search/play traffic on a test PC (redacted, private captures); verify a sanitized protocol note and synthetic fixtures exist and no raw capture is committed
 - [x] 3.5 Build the `tools/probe` CLI: authenticate, list one channel's recordings for a known day, retrieve or play one clip by returned ID; verify output matches the official VMS for that day
-- [ ] 3.6 Validate paging/time limits, recording kinds, container/codec, session cleanup and seek support; verify the firmware matrix in `docs/protocol` is complete, or a blocker report is written and Track B is paused
+- [x] 3.6 Validate paging/time limits, recording kinds, container/codec, session cleanup and seek support; verify the firmware matrix in `docs/protocol` is complete, or a blocker report is written and Track B is paused
 
 ## 4. Media engine spike
 

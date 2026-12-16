@@ -6,6 +6,7 @@
 
 use std::io::{ErrorKind, Read};
 
+use crate::msg::DvrTime;
 use crate::{proto, Result};
 
 pub const CHUNK_HEADER_LEN: usize = 12;
@@ -20,7 +21,46 @@ pub struct Frame {
     pub kind: u8,
     pub width: u16,
     pub height: u16,
+    /// Capture time in microseconds (RSFm offsets 16..24). It counts from
+    /// the Unix epoch but encodes the DVR's **local wall clock** as if it were
+    /// UTC (archive.md, "Timestamps"): use [`Frame::wall_clock`], not a UTC
+    /// conversion.
+    pub timestamp_us: u64,
     pub h264: Vec<u8>,
+}
+
+impl Frame {
+    /// The frame time as the DVR's local wall clock, in the same terms as
+    /// search records. `None` if it is out of the representable range.
+    pub fn wall_clock(&self) -> Option<DvrTime> {
+        let secs = self.timestamp_us / 1_000_000;
+        let days = i64::try_from(secs / 86_400).ok()?;
+        let rem = secs % 86_400;
+        let (year, month, day) = civil_from_days(days);
+        Some(DvrTime::new(
+            u16::try_from(year).ok()?,
+            month,
+            day,
+            (rem / 3600) as u8,
+            (rem / 60 % 60) as u8,
+            (rem % 60) as u8,
+        ))
+    }
+}
+
+/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian
+/// (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u8, u8) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
 }
 
 /// Parse a reassembled RSFm frame.
@@ -42,6 +82,9 @@ pub fn parse_frame(frame_no: u32, data: &[u8]) -> Result<Frame> {
         frame_no,
         kind: data[4],
         width: u16::from_le_bytes([data[32], data[33]]),
+        timestamp_us: u64::from_le_bytes([
+            data[16], data[17], data[18], data[19], data[20], data[21], data[22], data[23],
+        ]),
         height: u16::from_le_bytes([data[34], data[35]]),
         h264: data[RSFM_HEADER_LEN..end].to_vec(),
     })
@@ -137,7 +180,8 @@ pub(crate) mod tests {
         f.extend([kind, 1, 0, 0]);
         f.extend(frame_no.to_le_bytes());
         f.extend((h264.len() as u32).to_le_bytes());
-        f.extend([0u8; 16]);
+        f.extend(1_797_000_000_000_000u64.to_le_bytes());
+        f.extend([0u8; 8]);
         f.extend(2560u16.to_le_bytes());
         f.extend(1944u16.to_le_bytes());
         f.extend([0u8; 4]);
@@ -153,6 +197,25 @@ pub(crate) mod tests {
             out.extend_from_slice(p);
         }
         out
+    }
+
+    #[test]
+    fn wall_clock_reads_timestamp_as_local_time() {
+        // Synthetic: 2026-07-01 12:34:56.5 as if UTC. During BST the DVR's
+        // search records say 12:34:56 too, so no offset is applied.
+        let ts = 1_782_909_296_500_000u64;
+        let f = Frame {
+            frame_no: 0,
+            kind: b'I',
+            width: 0,
+            height: 0,
+            timestamp_us: ts,
+            h264: Vec::new(),
+        };
+        let w = f.wall_clock().expect("in range");
+        assert_eq!(w.to_string(), "2026-07-01 12:34:56");
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
     }
 
     pub fn end_marker() -> Vec<u8> {
