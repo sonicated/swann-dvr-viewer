@@ -44,7 +44,7 @@
 ## 7. Recording search
 
 - [ ] 7.1 Implement the query planner (windowing, channel partitioning, concurrency limit 1–2, retry with backoff); verify unit tests for splitting and cancellation
-- [ ] 7.2 Implement dedup, repeated-cursor detection, boundary handling, merge/sort and Complete/Partial tracking; verify tests including overlap and midnight cases
+- [x] 7.2 Implement dedup, repeated-cursor detection, boundary handling, merge/sort and Complete/Partial tracking; verify tests including overlap and midnight cases
 - [ ] 7.3 Implement All-retained traversal with archive bounds or required range, incremental results and cancel; verify completeness is not shown after cancel or failure
 - [ ] 7.4 Implement the virtualized, sortable recordings table and state banners (empty, partial, failed, offline); verify a 10,000-row mock list stays responsive
 - [ ] 7.5 Implement the left filter panel (camera checklist, Select All/Clear, date range, quick ranges, type filter, refresh) and tab-switch state preservation; verify a test that tab round trips preserve filters, results and scroll

@@ -7,6 +7,7 @@ pub mod backend;
 pub mod error;
 pub mod live;
 pub mod model;
+pub mod search;
 pub mod time;
 
 pub use backend::RecorderBackend;
