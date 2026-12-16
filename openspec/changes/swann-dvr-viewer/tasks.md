@@ -35,7 +35,7 @@
 ## 6. Live View
 
 - [ ] 6.1 Implement the live RTSP source with credentials kept out of URLs and timeouts (5/15 s); verify a live tile shows channel 1 from the DVR
-- [ ] 6.2 Implement the per-tile state machine, stale-frame detection and bounded backoff with terminal auth errors; verify unit tests for transitions and retry limits
+- [x] 6.2 Implement the per-tile state machine, stale-frame detection and bounded backoff with terminal auth errors; verify unit tests for transitions and retry limits
 - [ ] 6.3 Implement grid layouts (1×1, 2×2, 3×3, 4×2), empty tiles, names/state labels and LIVE indicator; verify layout tests for 1–8 tiles
 - [ ] 6.4 Implement enlarge, Escape, fullscreen and main/sub switching limited to verified variants; verify on Windows and Linux that superseded sessions are closed
 - [ ] 6.5 Implement staggered stream start, closure of hidden streams on layout/tab change and default muting with single-channel audio; verify no leaked sessions after 100 tab/layout toggles
