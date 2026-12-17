@@ -450,19 +450,19 @@ impl RecordingsView {
                     let r = model::row(rec, name, clock);
                     row.set_selected(selected.as_ref() == Some(&rec.id));
                     row.col(|ui| {
-                        ui.label(r.camera);
+                        cell(ui, r.camera);
                     });
                     row.col(|ui| {
-                        ui.label(r.start);
+                        cell(ui, r.start);
                     });
                     row.col(|ui| {
-                        ui.label(r.end);
+                        cell(ui, r.end);
                     });
                     row.col(|ui| {
-                        ui.label(r.duration);
+                        cell(ui, r.duration);
                     });
                     row.col(|ui| {
-                        ui.label(r.kind);
+                        cell(ui, r.kind);
                     });
                     let response = row.response();
                     if response.double_clicked() {
@@ -485,6 +485,12 @@ impl RecordingsView {
             self.rows_dirty = true;
         }
     }
+}
+
+/// Table text that is not selectable, so a click on it reaches the row
+/// (selectable labels take the click for text selection).
+fn cell(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    ui.add(egui::Label::new(text).selectable(false));
 }
 
 fn banner(ui: &mut egui::Ui, b: &Banner) {
@@ -632,6 +638,69 @@ mod tests {
         assert!(t < Duration::from_millis(500), "sort frame {t:?}");
         assert_eq!(v.rows[0].channel_id.get(), 1);
         assert!(!v.rows_dirty);
+    }
+
+    fn pointer(ctx: &egui::Context, v: &mut RecordingsView, events: Vec<egui::Event>) {
+        let mut i = input(0.0);
+        i.events = events;
+        let _ = ctx.run(i, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| v.ui(ui));
+        });
+    }
+
+    /// Regression: a click on a cell's text selects the row. Selectable
+    /// labels used to take the click for text selection.
+    #[test]
+    fn clicking_on_cell_text_selects_the_row() {
+        let ctx = egui::Context::default();
+        let mut v = mock_view(&ctx);
+        searched(&ctx, &mut v);
+        let widgets: Vec<egui::WidgetRect> = ctx.viewport(|vp| {
+            let pass = if vp.this_pass.widgets.layers().next().is_some() {
+                &vp.this_pass
+            } else {
+                &vp.prev_pass
+            };
+            pass.widgets
+                .layers()
+                .flat_map(|(_, w)| w.iter().copied())
+                .collect()
+        });
+        // The table body: the tall scroll content holding every row.
+        let body_top = widgets
+            .iter()
+            .filter(|w| w.rect.height() > 10_000.0)
+            .map(|w| w.rect.top())
+            .fold(f32::MAX, f32::min);
+        let top_row = |w: &&egui::WidgetRect| (w.rect.top() - body_top).abs() < 0.5;
+        // The top row's first cell, and the camera name drawn in it.
+        let cell = widgets
+            .iter()
+            .filter(top_row)
+            .filter(|w| w.sense.senses_click() && w.rect.width() > 100.0)
+            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+            .expect("first cell of the top row");
+        let text = widgets
+            .iter()
+            .filter(top_row)
+            .filter(|w| w.rect.left() == cell.rect.left() && w.rect.width() < cell.rect.width())
+            .min_by(|a, b| a.rect.width().total_cmp(&b.rect.width()))
+            .expect("text in the cell");
+        let at = text.rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        pointer(&ctx, &mut v, vec![egui::Event::PointerMoved(at)]);
+        pointer(&ctx, &mut v, vec![button(true)]);
+        pointer(&ctx, &mut v, vec![button(false)]);
+        assert_eq!(
+            v.selected.as_ref(),
+            Some(&v.rows[0].id),
+            "clicked at {at:?}"
+        );
     }
 
     #[test]
