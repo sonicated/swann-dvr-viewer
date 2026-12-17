@@ -4144,6 +4144,7 @@ dependencies = [
  "egui_extras",
  "keyring",
  "media",
+ "openh264",
  "recorder-core",
  "swann",
  "test-support",

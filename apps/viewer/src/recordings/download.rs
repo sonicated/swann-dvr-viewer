@@ -195,6 +195,15 @@ pub fn to_file(
 
 /// The default folder: the user's Videos folder, else their home.
 pub fn default_folder() -> PathBuf {
+    // Demo screenshots show a placeholder, never the real user folder.
+    #[cfg(feature = "demo")]
+    if std::env::var_os("SWANN_VIEWER_DEMO_SHOTS").is_some() {
+        return PathBuf::from(if cfg!(windows) {
+            r"C:\Users\you\Videos"
+        } else {
+            "/home/you/Videos"
+        });
+    }
     directories::UserDirs::new()
         .and_then(|d| {
             d.video_dir()

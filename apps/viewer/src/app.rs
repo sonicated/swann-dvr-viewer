@@ -54,9 +54,12 @@ pub struct App {
     settings: Option<SettingsForm>,
     /// Credentials of the current sign-in, for Test Connection.
     session: Option<Credentials>,
+    #[cfg(feature = "demo")]
+    tour: Option<crate::demo::Tour>,
 }
 
 impl App {
+    #[cfg_attr(feature = "demo", allow(dead_code))]
     pub fn new(
         ctx: &egui::Context,
         profile: Profile,
@@ -104,6 +107,73 @@ impl App {
             notice: None,
             settings,
             session: None,
+            #[cfg(feature = "demo")]
+            tour: None,
+        }
+    }
+
+    /// Demo build: straight to Live View on synthetic cameras and recordings.
+    #[cfg(feature = "demo")]
+    pub fn demo(ctx: &egui::Context, vault: PasswordVault) -> Self {
+        use crate::demo;
+        ctx.set_theme(egui::Theme::Dark);
+        let profile = demo::profile();
+        let caps = demo::capabilities();
+        let clock = RecorderClock::from_name(&profile.connection.timezone)
+            .expect("the demo profile has a valid time zone");
+        let recordings = RecordingsView::new(
+            &profile,
+            clock,
+            caps.event_kinds,
+            caps.is_mock,
+            demo::starter(ctx),
+            demo::opener(ctx),
+            caps.seek,
+        );
+        let env = StreamEnv {
+            config: profile.connection.clone(),
+            creds: Credentials::new("demo", ""),
+            repaint: ctx.clone(),
+        };
+        let live = LiveView::new(&profile, &caps, env);
+        Self {
+            tab: Tab::Live,
+            profile,
+            profile_path: None,
+            vault,
+            phase: Phase::Live(Box::new(live), Box::new(recordings)),
+            notice: None,
+            settings: None,
+            session: None,
+            tour: demo::Tour::from_env(),
+        }
+    }
+
+    /// Demo build: one step of the screenshot tour.
+    #[cfg(feature = "demo")]
+    fn run_tour(&mut self, ctx: &egui::Context) {
+        use crate::demo::Step;
+        let Some(step) = self.tour.as_mut().and_then(|t| t.poll(ctx)) else {
+            return;
+        };
+        match step {
+            Step::Settings => return self.open_settings(),
+            Step::Quit => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+        let Phase::Live(view, recordings) = &mut self.phase else {
+            return;
+        };
+        match step {
+            Step::EnlargeFirst => view.enlarge(recorder_core::ChannelId::new(1)),
+            Step::Grid => view.enlarge(None),
+            Step::Recordings => {
+                self.tab = Tab::Recordings;
+                view.set_active(false);
+                recordings.shown();
+            }
+            Step::PlayRow(i) => recordings.play_index(i),
+            Step::Shoot(_) | Step::Settings | Step::Quit => {}
         }
     }
 
@@ -443,6 +513,8 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         dev_screenshot(ctx);
+        #[cfg(feature = "demo")]
+        self.run_tour(ctx);
         let next = match &self.phase {
             Phase::Connecting { .. } => self.poll_connect(ctx),
             _ => None,

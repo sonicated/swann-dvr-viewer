@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui;
+#[cfg(not(feature = "demo"))]
 use media::rtsp::{RtspOptions, RtspSource};
-use media::{OpenH264Decoder, Pacing, Player, PlayerOptions, PlayerState};
+use media::{OpenH264Decoder, Pacing, Player, PlayerOptions, PlayerState, Source};
 use recorder_core::connection::failure_message;
 use recorder_core::live::{TileAction, TileMachine, TilePolicy, TileState};
 use recorder_core::{ChannelId, ConnectionConfig, Credentials, StreamQuality};
@@ -21,6 +22,7 @@ pub fn open_streams() -> usize {
 
 /// What a tile needs to open its stream.
 #[derive(Clone)]
+#[cfg_attr(feature = "demo", allow(dead_code))]
 pub struct StreamEnv {
     pub config: ConnectionConfig,
     pub creds: Credentials,
@@ -146,19 +148,17 @@ impl LiveTile {
         match action {
             Some(TileAction::Open) => {
                 self.close_player();
-                let stream = env.config.rtsp_descriptor(self.channel, self.quality);
                 let repaint = env.repaint.clone();
-                let opened = RtspSource::open(&stream, &env.creds, RtspOptions::default())
-                    .and_then(|src| {
-                        Player::open(
-                            Box::new(src),
-                            Box::new(OpenH264Decoder::new()?),
-                            PlayerOptions {
-                                pacing: Pacing::Live,
-                                on_frame: Some(Arc::new(move || repaint.request_repaint())),
-                            },
-                        )
-                    });
+                let opened = open_source(env, self.channel, self.quality).and_then(|src| {
+                    Player::open(
+                        src,
+                        Box::new(OpenH264Decoder::new()?),
+                        PlayerOptions {
+                            pacing: Pacing::Live,
+                            on_frame: Some(Arc::new(move || repaint.request_repaint())),
+                        },
+                    )
+                });
                 match opened {
                     Ok(p) => {
                         OPEN_STREAMS.fetch_add(1, Ordering::SeqCst);
@@ -192,6 +192,28 @@ impl LiveTile {
                 tracing::warn!("closed a stream inline: {e}");
             }
         }
+    }
+}
+
+/// The tile's stream: RTSP from the recorder, or a drawn camera in the demo build.
+fn open_source(
+    env: &StreamEnv,
+    channel: ChannelId,
+    quality: StreamQuality,
+) -> Result<Box<dyn Source>, media::MediaError> {
+    #[cfg(feature = "demo")]
+    {
+        let _ = env;
+        crate::demo::live_source(channel, quality)
+    }
+    #[cfg(not(feature = "demo"))]
+    {
+        let stream = env.config.rtsp_descriptor(channel, quality);
+        Ok(Box::new(RtspSource::open(
+            &stream,
+            &env.creds,
+            RtspOptions::default(),
+        )?))
     }
 }
 

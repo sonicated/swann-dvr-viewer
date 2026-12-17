@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(feature = "demo")]
+mod demo;
 mod live;
 mod logging;
 mod recordings;
@@ -47,6 +49,13 @@ fn main() -> eframe::Result<()> {
             ..Default::default()
         },
         Box::new(move |cc| {
+            // Demo build: synthetic cameras, no recorder and no saved settings.
+            #[cfg(feature = "demo")]
+            {
+                let _ = (profile, path, startup_error, first_run);
+                Ok(Box::new(app::App::demo(&cc.egui_ctx, vault)))
+            }
+            #[cfg(not(feature = "demo"))]
             Ok(Box::new(app::App::new(
                 &cc.egui_ctx,
                 profile,

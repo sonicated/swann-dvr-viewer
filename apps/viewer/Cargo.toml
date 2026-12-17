@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Synthetic cameras and recordings for screenshots and trying the interface
+# without a recorder. Never part of release packages.
+demo = ["dep:test-support", "dep:openh264"]
+
 [dev-dependencies]
 test-support.workspace = true
 
@@ -22,6 +27,8 @@ eframe = "0.33"
 egui_extras = { version = "0.33", default-features = false, features = ["datepicker"] }
 chrono.workspace = true
 tracing = "0.1.45"
+test-support = { workspace = true, optional = true }
+openh264 = { version = "0.9", optional = true }
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "env-filter"] }
 

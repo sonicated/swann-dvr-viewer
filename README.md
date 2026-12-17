@@ -12,6 +12,34 @@ passes (see [docs/acceptance.md](docs/acceptance.md) and
 
 This is an independent project, not affiliated with or endorsed by Swann.
 
+![Live View: eight cameras in a 4×2 grid](docs/images/live-grid.png)
+
+## Why use it
+
+- **All your cameras at a glance.** 1×1, 2×2, 3×3 or 4×2 grids on the low-bandwidth sub stream;
+  double-click any camera for the full-resolution main stream, F11 for fullscreen.
+- **The DVR's own recordings, on your PC.** Search every camera at once by day or date range,
+  play with pause, seek and previous/next, and download a clip as MP4 or the original H.264.
+- **Honest status.** Each tile says whether it is live, stale, reconnecting or failed, and
+  reconnects on its own. A frozen picture is never shown as LIVE.
+- **Nothing to install, nothing in the cloud.** One portable executable for Windows or Linux,
+  no administrator rights, no vendor client, no account. It talks only to your DVR on your LAN.
+- **Read-only and careful with your password.** It never changes the DVR's settings. The
+  password stays in memory or, if you choose, in the system credential store, and is redacted
+  from logs.
+- **Small and quick.** Native Rust with built-in software decoding; a grid of sub streams uses a
+  few percent of one CPU core per camera.
+
+| Enlarged camera | Recordings: search, play and download |
+|---|---|
+| ![One camera enlarged to the main stream](docs/images/live-single.png) | ![Recordings tab playing a clip, with the search results below](docs/images/recordings.png) |
+
+<p align="center"><img src="docs/images/settings.png" width="420" alt="Settings: recorder address, account and camera names"></p>
+
+*The screenshots come from the viewer's demo mode (`--features demo`, see
+[Demo mode](#demo-mode)). The camera pictures are drawn cartoon scenes stamped "DEMO", not
+real footage, and the recordings are made up.*
+
 ## Download and run
 
 Portable packages need no installer and no administrator rights. Each release has:
@@ -219,6 +247,19 @@ accept `SWANN_PASSWORD` (used for the session, never saved) and `SWANN_VIEWER_SC
 (saves the viewer's own window after 10 s), `SWANN_VIEWER_PROFILE=path` (another profile file)
 `SWANN_VIEWER_TAB=recordings` (start on that tab) and `SWANN_VIEWER_PLAY_FIRST=1|yesterday`
 (play the first result, optionally searching yesterday; `yesterday-fullscreen` also enters video fullscreen) for unattended checks.
+
+### Demo mode
+
+```sh
+cargo run --release -p viewer --features demo
+```
+
+Opens straight into Live View with eight synthetic cameras and three days of made-up
+recordings, without a recorder. The pictures are drawn and encoded to H.264 on the fly, so
+they go through the same decoder, player and UI as real video. Use it to try the interface or
+to make screenshots: `SWANN_VIEWER_DEMO_SHOTS=<folder>` walks through Live View, an enlarged
+camera, Recordings and Settings, saves each as a PPM image of the viewer's window and quits.
+The demo build never connects to a recorder and is not part of release packages.
 
 ### Probe
 
