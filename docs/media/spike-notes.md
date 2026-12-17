@@ -108,6 +108,49 @@ The ffmpeg result does not match its measured 1.5 s pipeline delay. That figure 
 measurement artefact in the spike (how sent access units are paired with returned pictures);
 it was not investigated further because the in-process FFmpeg bindings would replace the pipe.
 
+## OpenH264 on Android (add-android-app task 2.4), 2026-12-17
+
+The `openh264` crate's build script cross-compiles OpenH264 from source with the NDK's clang
+(NDK r30, `cargo ndk -t arm64-v8a -t x86_64 -P 26`) without patches; `media` builds for
+`aarch64-linux-android` and `x86_64-linux-android`. The software-fallback risk in the Android
+design does not apply.
+
+- All 28 `media` unit tests (encode, decode, player, MP4, RTSP) pass on an Android 12 x86_64
+  emulator, built with `cargo ndk -t x86_64 test -p media --lib --no-run` and run over `adb`.
+- Ten seconds of CH1 from the DVR8-4980 decode on the same emulator without errors: sub
+  stream 704×480, 47/47 pictures, 1.0 ms each; main stream 2560×1944, 141/141 pictures,
+  26.5 ms each (host: 0.5 and 20.4 ms). The arm64-v8a build links but was not run (no arm64
+  device yet).
+- OpenH264 is C++, so binaries link `libc++_shared.so`: the APK must ship it in `jniLibs`
+  (`cargo ndk --link-libcxx-shared`).
+- `media`'s `eframe` dev-dependency (desktop example only) is now non-Android, because
+  eframe needs Android activity glue to build its tests there.
+
+## MediaCodec into a surface (add-android-app task 2.2), 2026-12-17
+
+`MediaCodecDecoder` (Android only) configures `video/avc` from the in-band SPS (size parsed with
+cropping by `h264::sps_dimensions`), renders each picture into an `ANativeWindow` when the
+player presents it, and re-targets the output with `AMediaCodec_setOutputSurface`. Results on
+the Android 12 x86_64 emulator (`c2.goldfish.h264.decoder`, the host-GPU-backed decoder),
+surfaces from `AImageReader`:
+
+- Generated stream through `Player` and a rendering sink: 120/120 pictures, 0 decode errors;
+  re-targeted after 10 pictures, the rest went to the second surface without reopening.
+- DVR8-4980 CH1 samples (opt-in `decodes_a_recorded_sample`, `MEDIA_SAMPLE=<file>`): sub
+  stream 704×480, 49/49 pictures, 8.7 ms per unit; main stream 2560×1944, 149/149 pictures,
+  32.7 ms per unit, each at the SPS size.
+- The codec holds its last pictures until end of stream is queued, so `VideoDecoder::drain`
+  hands them out when a recording ends (otherwise the last ~0.3 s were lost).
+- Not yet run on an arm64 phone (acceptance task 8.1).
+
+Software fallback (task 2.3): `FallbackDecoder` wraps the hardware decoder per stream and
+switches to OpenH264 when MediaCodec fails to configure, reports an error, or gives no picture
+for a keyframe within 2 s (`STALL_TIMEOUT`), logging a warning; software decoding starts at
+the next keyframe. The stream's `SurfaceHandle` is also the player's sink and copies software
+pictures into the same window as RGBA_8888. On the emulator, a MediaCodec forced to fail after
+10 pictures, and one that never answers, both continue in software on the same surface (the
+picture content read back through an RGBA `AImageReader` matches, up to the last frame).
+
 ## Open issues (next steps)
 
 1. ~~rust engine at 3.9 fps~~: not a bug, the sub stream is configured at about 4 fps (see

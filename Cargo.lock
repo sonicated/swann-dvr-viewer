@@ -2203,11 +2203,14 @@ dependencies = [
  "eframe",
  "futures",
  "mp4",
+ "ndk",
+ "ndk-sys",
  "openh264",
  "recorder-core",
  "retina",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "url",
 ]
 

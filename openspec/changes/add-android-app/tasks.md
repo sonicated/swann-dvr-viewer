@@ -9,10 +9,10 @@
 
 ## 2. Surface rendering in `media`
 
-- [ ] 2.1 Introduce a decoded-frame type and a `FrameSink` so the `Player` presents frames through a sink, with today's newest-picture slot as the desktop sink; verify all `media` tests pass unchanged and desktop CPU use per sub stream is unchanged
-- [ ] 2.2 Add an Android-only (`cfg(target_os = "android")`) `MediaCodecDecoder` using the `ndk` crate that renders to an `ANativeWindow` and supports re-targeting the output surface; verify `cargo ndk -t arm64-v8a check -p media` builds and a device test decodes a recorded sample stream
-- [ ] 2.3 Add the OpenH264-to-`ANativeWindow` software sink and the automatic per-stream fallback (configure failure, codec error, no output for a keyframe within a timeout), logged when taken; verify a device test that forces a MediaCodec failure still shows pictures
-- [ ] 2.4 Cross-build OpenH264 for `aarch64-linux-android` and `x86_64-linux-android` with the NDK as an early spike; verify the `.so` links and decodes the sample stream on an emulator, or record the blocker against the design risk
+- [x] 2.1 Introduce a decoded-frame type and a `FrameSink` so the `Player` presents frames through a sink, with today's newest-picture slot as the desktop sink; verify all `media` tests pass unchanged and desktop CPU use per sub stream is unchanged
+- [x] 2.2 Add an Android-only (`cfg(target_os = "android")`) `MediaCodecDecoder` using the `ndk` crate that renders to an `ANativeWindow` and supports re-targeting the output surface; verify `cargo ndk -t arm64-v8a check -p media` builds and a device test decodes a recorded sample stream
+- [x] 2.3 Add the OpenH264-to-`ANativeWindow` software sink and the automatic per-stream fallback (configure failure, codec error, no output for a keyframe within a timeout), logged when taken; verify a device test that forces a MediaCodec failure still shows pictures
+- [x] 2.4 Cross-build OpenH264 for `aarch64-linux-android` and `x86_64-linux-android` with the NDK as an early spike; verify the `.so` links and decodes the sample stream on an emulator, or record the blocker against the design risk
 
 ## 3. FFI crate (`mobile-ffi`)
 

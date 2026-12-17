@@ -18,9 +18,16 @@ futures = "0.3"
 url = "2"
 mp4 = "0.14"
 bytes = "1"
+tracing = "0.1.45"
 
 [lints]
 workspace = true
 
-[dev-dependencies]
+# Hardware decoding into a surface (MediaCodec, ANativeWindow).
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media", "nativewindow", "api-level-26"] }
+ndk-sys = { version = "0.6", features = ["media", "nativewindow"] }
+
+# For the desktop live_tile example; on Android eframe needs activity glue.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
 eframe = "0.33"

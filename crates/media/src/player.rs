@@ -1,6 +1,7 @@
 //! Playback of one [`Source`] through one [`VideoDecoder`] on its own thread,
-//! handing the newest picture to the UI (design decision 5: a slow UI drops
-//! frames instead of queueing them).
+//! presenting each frame through a [`FrameSink`] when it is due. By default
+//! the sink is a [`PictureSlot`] holding the newest picture for the UI
+//! (design decision 5: a slow UI drops frames instead of queueing them).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::{MediaError, Next, Picture, Source, VideoDecoder};
+use crate::{Frame, FrameSink, MediaError, Next, Picture, PictureSlot, Source, VideoDecoder};
 
 /// How long one wait on the source or the command channel may last, which
 /// bounds how quickly pause, seek and stop take effect.
@@ -69,7 +70,7 @@ struct Counters {
 }
 
 struct Shared {
-    latest: Mutex<Option<Picture>>,
+    sink: Arc<dyn FrameSink>,
     state: Mutex<PlayerState>,
     position: Mutex<Option<Duration>>,
     counters: Counters,
@@ -82,20 +83,36 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Player {
     cmd: Sender<Cmd>,
     shared: Arc<Shared>,
+    /// The default sink, when the player was opened without one.
+    slot: Option<Arc<PictureSlot>>,
     can_seek: bool,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Player {
-    /// Start playing `source` immediately.
+    /// Start playing `source` immediately; take pictures with
+    /// [`Player::take_picture`].
     pub fn open(
         source: Box<dyn Source>,
         decoder: Box<dyn VideoDecoder>,
         options: PlayerOptions,
     ) -> Result<Self, MediaError> {
+        let slot = Arc::new(PictureSlot::default());
+        let mut player = Self::open_with_sink(source, decoder, options, slot.clone())?;
+        player.slot = Some(slot);
+        Ok(player)
+    }
+
+    /// Start playing `source` immediately, presenting frames to `sink`.
+    pub fn open_with_sink(
+        source: Box<dyn Source>,
+        decoder: Box<dyn VideoDecoder>,
+        options: PlayerOptions,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Self, MediaError> {
         let (cmd, rx) = mpsc::channel();
         let shared = Arc::new(Shared {
-            latest: Mutex::new(None),
+            sink,
             state: Mutex::new(PlayerState::Playing),
             position: Mutex::new(None),
             counters: Counters::default(),
@@ -113,6 +130,7 @@ impl Player {
             skip_before: None,
             paused: false,
             preview: false,
+            draining: false,
         };
         let thread = thread::Builder::new()
             .name("media-player".into())
@@ -121,6 +139,7 @@ impl Player {
         Ok(Self {
             cmd,
             shared,
+            slot: None,
             can_seek,
             thread: Some(thread),
         })
@@ -148,9 +167,10 @@ impl Player {
         Ok(())
     }
 
-    /// The newest picture not yet taken, if any.
+    /// The newest picture not yet taken, if any; always `None` when the
+    /// player presents to its own sink.
     pub fn take_picture(&self) -> Option<Picture> {
-        lock(&self.shared.latest).take()
+        self.slot.as_ref().and_then(|s| s.take())
     }
 
     pub fn state(&self) -> PlayerState {
@@ -181,7 +201,7 @@ impl Player {
         if let Some(t) = self.thread.take() {
             let _ = self.cmd.send(Cmd::Stop);
             let _ = t.join();
-            lock(&self.shared.latest).take();
+            self.shared.sink.clear();
         }
     }
 }
@@ -208,6 +228,8 @@ struct Worker {
     paused: bool,
     /// Paused, but decode until the seek target is shown.
     preview: bool,
+    /// The source ended; the decoder is giving up the pictures it holds.
+    draining: bool,
 }
 
 enum Flow {
@@ -284,6 +306,7 @@ impl Worker {
                     return Flow::Continue;
                 }
                 self.need_keyframe = true;
+                self.draining = false;
                 self.skip_before = Some(to);
                 self.anchor = None;
                 self.preview = self.paused;
@@ -300,12 +323,14 @@ impl Worker {
 
     /// Read and decode one unit, publishing its picture when due.
     fn step(&mut self) -> Flow {
+        if self.draining {
+            return self.drain_step();
+        }
         let unit = match self.source.next(POLL) {
             Ok(Next::Unit(u)) => u,
             Ok(Next::Pending) => return Flow::Continue,
             Ok(Next::End) => {
-                self.preview = false;
-                self.set_state(PlayerState::Ended);
+                self.draining = true;
                 return Flow::Continue;
             }
             Err(e) => {
@@ -317,8 +342,27 @@ impl Worker {
             return Flow::Continue;
         }
         self.need_keyframe = false;
-        let picture = match self.decoder.decode(&unit) {
-            Ok(Some(p)) => p,
+        let decoded = self.decoder.decode_frame(&unit);
+        self.show(decoded)
+    }
+
+    /// After the source ended: show what the decoder still holds, then end.
+    fn drain_step(&mut self) -> Flow {
+        match self.decoder.drain() {
+            Ok(Some(frame)) => self.show(Ok(Some(frame))),
+            Ok(None) | Err(_) => {
+                self.draining = false;
+                self.preview = false;
+                self.set_state(PlayerState::Ended);
+                Flow::Continue
+            }
+        }
+    }
+
+    /// Publish a decoded frame when it is due.
+    fn show(&mut self, decoded: Result<Option<Frame>, MediaError>) -> Flow {
+        let frame = match decoded {
+            Ok(Some(f)) => f,
             Ok(None) => return Flow::Continue,
             Err(_) => {
                 self.shared
@@ -330,14 +374,14 @@ impl Worker {
             }
         };
         self.shared.counters.decoded.fetch_add(1, Ordering::Relaxed);
-        if let (Some(min), Some(pts)) = (self.skip_before, picture.pts) {
+        if let (Some(min), Some(pts)) = (self.skip_before, frame.pts()) {
             if pts < min {
                 return Flow::Continue;
             }
         }
         self.skip_before = None;
         if !self.preview {
-            if let Flow::Stop = self.wait_until_due(picture.pts) {
+            if let Flow::Stop = self.wait_until_due(frame.pts()) {
                 return Flow::Stop;
             }
             // A command during the wait (pause, seek) supersedes this picture.
@@ -345,7 +389,7 @@ impl Worker {
                 return Flow::Continue;
             }
         }
-        self.publish(picture);
+        self.publish(frame);
         self.preview = false;
         Flow::Continue
     }
@@ -382,11 +426,19 @@ impl Worker {
         }
     }
 
-    fn publish(&self, picture: Picture) {
+    fn publish(&self, frame: Frame) {
         let c = &self.shared.counters;
-        *lock(&self.shared.position) = picture.pts;
-        if lock(&self.shared.latest).replace(picture).is_some() {
-            c.dropped.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.shared.position) = frame.pts();
+        match self.shared.sink.present(frame) {
+            Ok(dropped) => {
+                if dropped {
+                    c.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Err(e) => {
+                self.set_state(PlayerState::Failed(e));
+                return;
+            }
         }
         c.published.fetch_add(1, Ordering::Relaxed);
         if let Some(f) = &self.on_frame {
@@ -587,6 +639,52 @@ mod tests {
         assert_eq!(s.published, 2 + 16);
         assert_eq!(notified.load(Ordering::Relaxed), s.published);
         assert_eq!(frame_index(&p.take_picture().expect("picture")), 23);
+    }
+
+    /// Records the frame indexes it is given; fails from `fail_at` on.
+    struct Recording(Mutex<Vec<usize>>, usize);
+    impl FrameSink for Recording {
+        fn present(&self, frame: Frame) -> Result<bool, MediaError> {
+            let Frame::Picture(p) = frame else {
+                panic!("software decoding gives pictures");
+            };
+            let mut seen = lock(&self.0);
+            if seen.len() == self.1 {
+                return Err(MediaError::Decoder("surface lost".into()));
+            }
+            seen.push(frame_index(&p));
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn frames_go_to_a_given_sink_and_its_failure_fails_the_player() {
+        let open_with = |sink: Arc<Recording>| {
+            Player::open_with_sink(
+                Box::new(MemorySource::new(stream(16, 8, STEP))),
+                Box::new(OpenH264Decoder::new().expect("decoder")),
+                PlayerOptions {
+                    pacing: Pacing::Live,
+                    on_frame: None,
+                },
+                sink,
+            )
+            .expect("open")
+        };
+        let sink = Arc::new(Recording(Mutex::default(), usize::MAX));
+        let p = open_with(sink.clone());
+        wait_for(&p, "end", |p| p.state() == PlayerState::Ended);
+        assert_eq!(*lock(&sink.0), (0..16).collect::<Vec<_>>());
+        assert_eq!(p.take_picture(), None, "pictures went to the sink");
+        assert_eq!(p.stats().published, 16);
+
+        let failing = Arc::new(Recording(Mutex::default(), 3));
+        let p = open_with(failing.clone());
+        wait_for(&p, "failure", |p| {
+            matches!(p.state(), PlayerState::Failed(_))
+        });
+        assert_eq!(p.stats().published, 3);
+        p.stop();
     }
 
     struct Broken;

@@ -2,13 +2,16 @@
 //! retina + OpenH264, see `docs/media/spike-notes.md`).
 //!
 //! A [`Source`] yields H.264 access units (live RTSP or DVR replay) and a
-//! [`VideoDecoder`] turns them into RGBA [`Picture`]s. A [`Player`] runs the
-//! two on its own thread (play, pause, seek, stop) and hands the newest
-//! picture to the UI. Decoding sits behind the trait so a hardware decoder
-//! can be added later.
+//! [`VideoDecoder`] turns them into [`Frame`]s (RGBA [`Picture`]s, or frames
+//! held by a hardware decoder). A [`Player`] runs the two on its own thread
+//! (play, pause, seek, stop) and presents each frame through a [`FrameSink`]
+//! when it is due: the newest-picture slot for the desktop UI, or a surface.
 
 mod decoder;
+mod frame;
 pub mod h264;
+#[cfg(target_os = "android")]
+mod mediacodec;
 pub mod mp4;
 mod player;
 pub mod rtsp;
@@ -19,7 +22,10 @@ mod testing;
 use std::fmt;
 use std::time::Duration;
 
-pub use decoder::{OpenH264Decoder, VideoDecoder, MAX_PIXELS};
+pub use decoder::{FallbackDecoder, OpenH264Decoder, VideoDecoder, MAX_PIXELS, STALL_TIMEOUT};
+pub use frame::{Frame, FrameSink, PendingFrame, PictureSlot};
+#[cfg(target_os = "android")]
+pub use mediacodec::{MediaCodecDecoder, SurfaceHandle};
 pub use player::{FrameNotify, Pacing, Player, PlayerOptions, PlayerState, PlayerStats};
 pub use source::{MemorySource, Next, Source};
 
