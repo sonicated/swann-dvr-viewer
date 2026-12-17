@@ -24,7 +24,19 @@ pub fn start(spec: StreamSpec, tile: Arc<Tile>) -> Box<dyn FnOnce() + Send> {
     let stderr = std::fs::File::create(&log_path)
         .map(Stdio::from)
         .unwrap_or_else(|_| Stdio::null());
-    let child = Command::new("ffmpeg")
+    let mut cmd = Command::new("ffmpeg");
+    // with-flatpak-vlc.sh puts the Flatpak's FFmpeg libraries first; give
+    // ffmpeg back the host's library path.
+    match std::env::var_os("MEDIA_SPIKE_HOST_LD_LIBRARY_PATH") {
+        Some(p) if p.is_empty() => {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        }
+        Some(p) => {
+            cmd.env("LD_LIBRARY_PATH", p);
+        }
+        None => {}
+    }
+    let child = cmd
         .args([
             "-hide_banner",
             "-loglevel",

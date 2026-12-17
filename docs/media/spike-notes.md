@@ -128,6 +128,15 @@ it was not investigated further because the in-process FFmpeg bindings would rep
 Needs `probe.local.toml` (git-ignored) with the DVR password, VLC 3 installed at the default
 path for the vlc engine, and `ffmpeg` on PATH for the ffmpeg engine.
 
+On Linux, Debian and Ubuntu build VLC with `--disable-live555`, so the system libVLC cannot
+play `rtsp://` (it falls through to the `satip` module, which cannot talk to the DVR, and the
+vlc tile stays blank). Install the VLC Flatpak and run the spike through
+`tools/media-spike/with-flatpak-vlc.sh`, which loads the Flatpak's libVLC and plugins:
+
+```
+tools/media-spike/with-flatpak-vlc.sh target/release/media-spike --compare --seconds 60
+```
+
 ```
 cargo build --release -p media-spike
 target/release/media-spike --engine rust --streams 4 --stream 1 --seconds 30 [--transport udp]
