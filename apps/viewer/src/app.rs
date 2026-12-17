@@ -17,6 +17,7 @@ use crate::live::tile::StreamEnv;
 use crate::live::LiveView;
 use crate::recordings::playback::{Counted, Opened, Opener};
 use crate::recordings::{search, RecordingsView};
+use crate::settings::{self, SettingsForm};
 
 enum Phase {
     SignIn(SignIn),
@@ -49,6 +50,10 @@ pub struct App {
     vault: PasswordVault,
     phase: Phase,
     notice: Option<String>,
+    /// Shown over the current phase; live streams pause while it is open.
+    settings: Option<SettingsForm>,
+    /// Credentials of the current sign-in, for Test Connection.
+    session: Option<Credentials>,
 }
 
 impl App {
@@ -58,6 +63,7 @@ impl App {
         profile_path: Option<PathBuf>,
         mut vault: PasswordVault,
         startup_error: Option<String>,
+        first_run: bool,
     ) -> Self {
         let phase = match vault.lookup(&profile) {
             Lookup::Found(creds) => connect(ctx, &profile, creds, false),
@@ -87,6 +93,8 @@ impl App {
         };
         #[cfg(not(debug_assertions))]
         let tab = Tab::Live;
+        let settings = (first_run && matches!(phase, Phase::SignIn(_)))
+            .then(|| SettingsForm::new(&profile, None, true));
         Self {
             tab,
             profile,
@@ -94,6 +102,8 @@ impl App {
             vault,
             phase,
             notice: None,
+            settings,
+            session: None,
         }
     }
 
@@ -111,6 +121,7 @@ impl App {
             return None;
         };
         let mut next = None;
+        let mut open_settings = false;
         ui.vertical_centered(|ui| {
             ui.add_space(40.0);
             ui.heading("Swann DVR Viewer");
@@ -119,7 +130,6 @@ impl App {
                 "Sign in to {} as {}",
                 self.profile.connection.host, self.profile.username
             ));
-            ui.weak("Address, ports and channels are in the profile file for now.");
             ui.add_space(8.0);
             let field = ui.add(
                 egui::TextEdit::singleline(&mut form.password)
@@ -138,13 +148,86 @@ impl App {
             if let Some(n) = &form.notice {
                 ui.weak(n);
             }
+            ui.add_space(8.0);
+            if ui.button("Settings…").clicked() {
+                open_settings = true;
+            }
             if submit && !form.password.is_empty() {
                 let creds = Credentials::new(self.profile.username.clone(), form.password.as_str());
                 form.password.clear();
                 next = Some(connect(ui.ctx(), &self.profile, creds, true));
             }
         });
+        if open_settings {
+            self.settings = Some(SettingsForm::new(
+                &self.profile,
+                self.session.clone(),
+                false,
+            ));
+        }
         next
+    }
+
+    /// Open settings; live streams close while it is shown.
+    fn open_settings(&mut self) {
+        if let Phase::Live(view, recordings) = &mut self.phase {
+            view.set_active(false);
+            if self.tab == Tab::Recordings {
+                recordings.hidden();
+            }
+        }
+        self.settings = Some(SettingsForm::new(
+            &self.profile,
+            self.session.clone(),
+            false,
+        ));
+    }
+
+    /// Back from settings without changes.
+    fn close_settings(&mut self) {
+        self.settings = None;
+        if let Phase::Live(view, recordings) = &mut self.phase {
+            view.set_active(self.tab == Tab::Live);
+            if self.tab == Tab::Recordings {
+                recordings.shown();
+            }
+        }
+    }
+
+    /// Apply saved settings: stop everything and sign in again.
+    fn apply_settings(&mut self, ctx: &egui::Context, profile: Profile, password: Option<String>) {
+        self.settings = None;
+        if let Phase::Live(view, recordings) = &mut self.phase {
+            view.stop_all();
+            recordings.shutdown();
+        }
+        let same_account = self.profile.connection.host == profile.connection.host
+            && self.profile.username == profile.username;
+        if !same_account {
+            self.vault.clear_session();
+            self.session = None;
+        }
+        if self.profile.save_password && !profile.save_password {
+            // Opting out removes the stored copy now, not at the next sign-in.
+            let _ = self.vault.forget(&self.profile);
+        }
+        self.profile = profile;
+        self.save_profile();
+        self.phase = match password {
+            Some(pw) => connect(
+                ctx,
+                &self.profile,
+                Credentials::new(self.profile.username.clone(), pw),
+                true,
+            ),
+            None => match self.vault.lookup(&self.profile) {
+                Lookup::Found(creds) => connect(ctx, &self.profile, creds, false),
+                Lookup::Prompt { reason } => Phase::SignIn(SignIn {
+                    notice: reason.map(|r| format!("Saved password not used: {r}")),
+                    ..Default::default()
+                }),
+            },
+        };
     }
 
     fn poll_connect(&mut self, ctx: &egui::Context) -> Option<Phase> {
@@ -166,6 +249,7 @@ impl App {
         match outcome {
             Ok(caps) => {
                 let creds = creds.clone();
+                self.session = Some(creds.clone());
                 if *entered {
                     match self.vault.remember(&self.profile, creds.expose_password()) {
                         SaveOutcome::NotStored(e) => {
@@ -385,6 +469,23 @@ impl eframe::App for App {
                 });
             });
         }
+        if self.settings.is_some() {
+            let mut action = settings::Action::None;
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if let Some(form) = &mut self.settings {
+                    action = form.ui(ui);
+                }
+            });
+            match action {
+                settings::Action::None => {}
+                settings::Action::Cancel => self.close_settings(),
+                settings::Action::Save { profile, password } => {
+                    self.apply_settings(ctx, *profile, password)
+                }
+            }
+            return;
+        }
+        let mut wants_settings = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             let next = match &mut self.phase {
                 Phase::SignIn(_) => self.sign_in_ui(ui),
@@ -401,6 +502,11 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut self.tab, Tab::Live, "Live View");
                         ui.selectable_value(&mut self.tab, Tab::Recordings, "Recordings");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Settings").clicked() {
+                                wants_settings = true;
+                            }
+                        });
                     });
                     if self.tab != before {
                         // Leaving Live View closes its streams (live-view spec).
@@ -423,6 +529,9 @@ impl eframe::App for App {
                 self.phase = p;
             }
         });
+        if wants_settings {
+            self.open_settings();
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

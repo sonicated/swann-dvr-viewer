@@ -31,6 +31,7 @@
 - [x] 5.2 Implement opt-in keyring password storage with per-session prompt fallback and no plaintext fallback; verify tests with a stubbed keyring failure
 - [x] 5.3 Implement tracing with redaction and log rotation; verify a test asserts passwords and authenticated URLs never appear in captured logs
 - [x] 5.4 Implement Test Connection with distinct outcomes (auth, permission, unreachable, unsupported firmware) and separate live/search/replay capability reporting; verify each case against the mock and, manually, against the DVR
+  - 2026-12-17: the viewer had no screen for 5.1/5.4 (settings only in `profile.json`, Test Connection only in `probe connect`). Added `apps/viewer/src/settings.rs`: first-run setup and Settings (address, username, password, save-password, advanced ports/RTSP template/time zone, channel selection and names with recorder labels as hints, Test Connection with live/search/replay reported separately). Opening it pauses live streams; saving reconnects.
 
 ## 6. Live View
 
@@ -58,7 +59,8 @@
 
 - [x] 8.1 Implement the playback panel (video surface, transport controls, scrubber, info, fullscreen) with disabled-with-reason controls; verify mock-backed UI state tests
 - [x] 8.2 Implement the single-session lifecycle, previous/next navigation and stopping live sessions on playback; verify only one playback session exists after rapid switching
-- [ ] 8.3 Implement the temp-file retrieval path (protected dir, size cap, progress, cancel, delete on close, startup sweep, disk-full handling); verify tests including simulated crash and disk-full
+- [x] 8.3 Implement the temp-file retrieval path (protected dir, size cap, progress, cancel, delete on close, startup sweep, disk-full handling); verify tests including simulated crash and disk-full
+  - **Not applicable on verified firmware** (2026-12-17). The spec requires this fallback only "if direct streaming is not possible"; M0 verified direct replay streaming with seek (121 + 122/121, design decision 8), so no temporary files are written. `PlaybackSource::TempFile` stays in the model for firmware that may need it.
 - [x] 8.4 Implement unavailable/overwritten footage and network-loss handling with retry; verify mock error-injection tests
 - [ ] 8.5 Implement the real `swann` replay/retrieval per M0 findings; verify device acceptance tests 5–8 (known motion/continuous clips match VMS, pause/resume/stop, seek or disabled)
   - Replay source (`swann::replay`), seek by reopen and the playback panel work against the DVR (`cargo test -p swann --test dvr_archive -- --ignored`: first picture 1.1 s, seek to 19.5 s landed at 19.5 s). **Outstanding: acceptance tests 5–8 compared with the official VMS.**
@@ -73,6 +75,9 @@
 ## 9. Packaging, documentation and release validation
 
 - [ ] 9.1 Add parser robustness tests (malformed, oversized, truncated) and fuzz targets for the `swann` crate; verify they run in CI
+  - Done 2026-12-17: `crates/swann/tests/robustness.rs` (12 tests: every truncation, seeded random and mutated input, lying length fields, size limits, for messages, headers, ysf, search/calendar replies, login reply, RSFm frames, the chunked media stream and SDP) runs with `cargo test`; no parser changes were needed. Fuzz targets `message`, `replies`, `media_stream`, `ysf` in `crates/swann/fuzz` and a CI `fuzz` job (nightly, 30 s each). **Outstanding: confirm the fuzz job passes on GitHub.**
 - [ ] 9.2 Build portable Windows ZIP and Linux tar.gz/AppImage with bundled media libraries and licence notices; verify launch on clean Windows and Linux machines without admin rights
+  - Done 2026-12-17: `scripts/package.sh` (ZIP on Windows, tar.gz on Linux, `.sha256`), `.github/workflows/release.yml` (both platforms on a `v*` tag, draft release with `SHA256SUMS.txt`). No media libraries to bundle: OpenH264 is compiled in, and the Windows C runtime is linked statically (`.cargo/config.toml`), so the exe imports only Windows system DLLs. Licence notices: `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD-PARTY-LICENSES.html` (cargo-about, `about.toml`), `NOTICE.md` (H.264 patent and trademark notes). Windows package built and launched from the unpacked folder on the development PC. No AppImage (tar.gz plus a `.desktop` file instead). **Outstanding: launch on clean Windows and Linux machines; the release workflow's first run; code signing (not set up); the H.264 patent decision in `docs/media/spike-notes.md` before a public release.**
 - [ ] 9.3 Write README (setup, ports, channels, limitations, firmware, troubleshooting, Linux requirements), SHA-256 checksums and build instructions; verify a reviewer can set up from the README alone
+  - Done 2026-12-17: README user guide (download and checksum verification, first run, ports and advanced settings, using the viewer, supported firmware, limitations, troubleshooting, log and settings locations, Linux requirements) and build/packaging instructions. **Outstanding: a reviewer setting up from the README alone.**
 - [ ] 9.4 Run full device acceptance tests 1–16 on Windows and Linux, including the one-hour four-camera soak with resource and DVR-recording checks; verify results are recorded and release stays blocked on any failure

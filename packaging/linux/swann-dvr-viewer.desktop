@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Swann DVR Viewer
+Comment=Live view and recordings from a Swann DVR on the local network
+# Edit Exec to where you unpacked the archive, then copy this file to
+# ~/.local/share/applications/
+Exec=swann-dvr-viewer
+Terminal=false
+Categories=AudioVideo;Video;Viewer;

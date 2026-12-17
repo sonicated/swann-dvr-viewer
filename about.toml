@@ -1,0 +1,23 @@
+# Third-party licence notices for the shipped viewer (task 9.2):
+#   cargo about generate -m apps/viewer/Cargo.toml about.hbs > THIRD-PARTY-LICENSES.html
+# All permissive, plus MPL-2.0 (file-level copyleft: unmodified sources, available from
+# crates.io) and the OFL / Ubuntu font licences of egui's bundled fonts.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

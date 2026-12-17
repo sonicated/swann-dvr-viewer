@@ -5,10 +5,137 @@ and the recordings on the DVR's own disk, with no vendor client, cloud login or 
 server. It connects to one DVR on the LAN with your own credentials and never changes the
 DVR's configuration.
 
-**Status: early development.** The viewer app is not usable yet. Protocol discovery, the
-core search model and the media engine choice are done; see
-[openspec/changes/swann-dvr-viewer/tasks.md](openspec/changes/swann-dvr-viewer/tasks.md) for
-progress and [proposal.md](openspec/changes/swann-dvr-viewer/proposal.md) for scope.
+**Status: pre-release.** Live view, recording search, playback and download work against a
+DVR8-4980 on Windows and Linux. A release is blocked until the full device acceptance run
+passes (see [docs/acceptance.md](docs/acceptance.md) and
+[tasks.md](openspec/changes/archive/2026-12-17-swann-dvr-viewer/tasks.md)).
+
+This is an independent project, not affiliated with or endorsed by Swann.
+
+## Download and run
+
+Portable packages need no installer and no administrator rights. Each release has:
+
+| Platform | File |
+|---|---|
+| Windows 10/11 x86-64 | `swann-dvr-viewer-<version>-x86_64-pc-windows-msvc.zip` |
+| Linux x86-64 | `swann-dvr-viewer-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Both | `SHA256SUMS.txt` |
+
+Check the download before running it:
+
+```powershell
+Get-FileHash .\swann-dvr-viewer-0.1.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+The hash must match the line in `SHA256SUMS.txt`. Then unpack the archive anywhere and run
+`swann-dvr-viewer.exe` (Windows) or `./swann-dvr-viewer` (Linux). The Windows build is not
+code-signed yet, so SmartScreen may ask for confirmation ("More info" → "Run anyway").
+
+Each package contains the executable, this README, the licences (`LICENSE-MIT`,
+`LICENSE-APACHE`), `THIRD-PARTY-LICENSES.html` and `NOTICE.md` (patent and trademark notes).
+On Linux it also contains a `.desktop` file for the application menu.
+
+### Linux requirements
+
+A desktop session (X11 or Wayland) with OpenGL 3 or OpenGL ES 3 drivers, which any current
+distribution provides. Saving the password needs a Secret Service provider (GNOME Keyring or
+KWallet); without one the viewer asks for the password each session. Nothing else: video
+decoding is built into the executable.
+
+## First run
+
+The viewer opens a setup screen:
+
+1. **Recorder address**: the DVR's IP address on your network (find it in the DVR's network
+   menu or your router). A DHCP address can change; give the DVR a fixed address or reserve it
+   in the router.
+2. **Username and password**: your own DVR account. A viewing-only account with live and
+   playback permission is enough and is recommended.
+3. **Save password** (optional): stores it in Windows Credential Manager or the Linux Secret
+   Service. It is never written to a file. Without it you are asked once per session.
+4. **Cameras**: tick the channels that have cameras (CH1–CH4 by default) and optionally name
+   them. Names you leave blank use the recorder's label.
+5. **Test connection** signs in and separately checks live view, recording search and recording
+   playback, each by actually using it. A working live view alone does not mean playback works.
+6. **Save and connect** opens Live View.
+
+Everything can be changed later with **Settings** (top right), including the **Advanced**
+options below.
+
+### Ports and advanced settings
+
+| Setting | Default | Used for |
+|---|---|---|
+| Client port | 9000 | Recording search, playback and download (the DVR's client/media port) |
+| RTSP port | 554 | Live video |
+| HTTP port | 85 | Not needed for viewing; kept for other firmware |
+| RTSP path template | `/{channel}/{stream}` | `{channel}` becomes `ch01`–`ch08`, `{stream}` `0` (main) or `1` (sub) |
+| Recorder time zone | `Europe/London` | How the recorder's clock times are converted |
+
+The viewer only talks to the recorder on your local network. Do not forward these ports to
+the internet.
+
+## Using the viewer
+
+- **Live View**: 1×1, 2×2, 3×3 or 4×2 grids of the selected cameras using the low-bandwidth sub
+  stream. Double-click a tile to enlarge it (switches to the full-resolution main stream);
+  double-click again or press Escape to go back. F11 toggles fullscreen. Each tile shows its
+  state (connecting, live, stale, reconnecting, error) and reconnects on its own.
+- **Recordings**: choose cameras, a date range (Today, Yesterday, Last 7 days, Last 30 days,
+  All retained footage) and Search. Results from all selected cameras are merged, newest first;
+  sort by any column. Double-click a recording to play it. Pause, seek, previous/next and
+  fullscreen are in the playback panel. Recordings can be downloaded as MP4 or as the original
+  H.264 stream.
+- Switching between the tabs keeps your search, results and position; live streams close while
+  Recordings is shown.
+
+Times are shown as the recorder's own clock, which is what the DVR's screen and the Swann app
+show. If the recorder's clock is wrong, the viewer shows the same wrong time.
+
+## Supported recorders and limitations
+
+| Model | Firmware | Status |
+|---|---|---|
+| Swann DVR8-4980 | 8.1.0-20211216 | Live, search, playback, seek and download verified |
+
+Other firmware is refused for search and playback with a message; live view may still work.
+See [docs/protocol/README.md](docs/protocol/README.md) for the firmware matrix.
+
+Known limitations:
+
+- **Empty channels look live.** The DVR streams a black "no video" placeholder for channels
+  without a camera and does not report camera presence, so such tiles show as LIVE. Untick
+  them in Settings.
+- **Recording type is shown as Unknown.** This firmware reports one type for every recording
+  and does not say whether it is motion, continuous or manual, so there is no type filter.
+- **No audio.** The DVR advertises no audio track.
+- **Software video decoding.** An enlarged main stream uses roughly a quarter of one CPU core;
+  very old PCs may struggle with fullscreen main-stream playback.
+- **No ONVIF.** The recorder offers no standard (ONVIF) interface, so the viewer uses the
+  recorder's own protocol, verified only on the firmware above.
+
+## Troubleshooting
+
+| Message or symptom | What to check |
+|---|---|
+| "rejected the username or password" | Typing, and that the account is enabled on the DVR. The viewer does not retry, so a lockout is not triggered by it |
+| "not allowed to use …" | The account lacks live or playback permission on the DVR |
+| "Cannot reach the recorder" | Address, that the PC is on the same network, ports 9000 and 554, and any firewall or VPN in between |
+| "firmware is not supported" | Search and playback are only enabled on verified firmware (above) |
+| A tile stays black but LIVE | That channel has no camera (see limitations) |
+| Times are an hour out | The recorder's own clock or time-zone setting; check it in the DVR menu |
+| Password asked every time | Saving was not ticked, or no credential store is available (Linux: install GNOME Keyring or KWallet) |
+
+Logs are in `%LOCALAPPDATA%\swann-dvr-viewer\data\logs` (Windows) or
+`~/.local/share/swann-dvr-viewer/logs` (Linux). They are redacted (no passwords or
+authenticated addresses), rotate daily and are kept for seven days. Settings are in
+`profile.json` in `%APPDATA%\swann-dvr-viewer\config` (Windows) or
+`~/.config/swann-dvr-viewer` (Linux); deleting it brings back the setup screen.
 
 ## Layout
 
@@ -16,27 +143,50 @@ progress and [proposal.md](openspec/changes/swann-dvr-viewer/proposal.md) for sc
 |---|---|
 | `apps/viewer` | The desktop application (egui/eframe) |
 | `crates/recorder-core` | Backend-independent model: channels, time, search, live sessions |
-| `crates/swann` | Swann DVR client (port-9000 archive protocol) |
+| `crates/swann` | Swann DVR client (port-9000 archive protocol); parser fuzz targets in `fuzz/` |
 | `crates/media` | H.264 decoding (OpenH264) and frame hand-off to the UI |
 | `crates/test-support` | Shared test helpers |
 | `tools/probe` | Read-only diagnostic CLI used for protocol discovery |
 | `tools/media-spike` | Media engine comparison spike (development only, not shipped) |
 | `docs/protocol` | Documented DVR protocols (live RTSP, archive search and replay) |
 | `docs/media` | Media engine spike results and decision |
-| `openspec` | Specs, design and task list |
+| `docs/packaging` | Notices shipped in the packages |
+| `packaging` | Platform files for the packages (Linux `.desktop`) |
+| `scripts` | Packaging, pre-commit and sensitive-file checks |
+| `openspec` | Main specs (`openspec/specs`) and the archived change with its design and task list |
 
-## Building
+## Building from source
 
-Needs a recent stable Rust toolchain. The locked dependencies (`retina`, `eframe`) currently
-need Rust 1.96 or newer, above the `rust-version` declared in the manifests:
+Needs a recent stable Rust toolchain (the locked `retina` and `eframe` need Rust 1.96 or newer,
+above the `rust-version` declared in the manifests) and a C++ compiler for OpenH264: Visual
+Studio Build Tools with "Desktop development with C++" on Windows, `build-essential` on
+Debian/Ubuntu.
 
 ```sh
 rustup update stable
 cargo build --workspace
 cargo test --workspace
+cargo run --release -p viewer
 ```
 
-Linux builds of the egui-based tools also need the usual X11/Wayland development libraries.
+Windows builds link the C runtime statically (`.cargo/config.toml`), so the executable needs no
+Visual C++ Redistributable.
+
+### Packaging
+
+```sh
+cargo install cargo-about --locked --features cli
+scripts/package.sh
+```
+
+This builds the release viewer and writes `dist/swann-dvr-viewer-<version>-<target>.zip`
+(Windows) or `.tar.gz` (Linux) with the licence notices and a `.sha256` file. Pushing a `v*`
+tag runs [release.yml](.github/workflows/release.yml), which packages both platforms and
+attaches them with `SHA256SUMS.txt` to a draft GitHub release.
+
+Fuzz targets for the protocol parsers are in `crates/swann/fuzz` (nightly Rust and
+`cargo install cargo-fuzz`), for example `cd crates/swann && cargo +nightly fuzz run message`.
+CI runs each for 30 seconds.
 
 ## Development setup
 
@@ -63,8 +213,8 @@ redacted. Set `SWANN_VIEWER_LOG` (e.g. `debug`) to change the log level.
 cargo run --release -p viewer
 ```
 
-It signs in to the address in the profile (default `192.168.1.100`; edit `profile.json` until the
-settings screen exists) and opens Live View with the selected channels. Debug builds only also
+It opens the setup screen when there is no profile yet, otherwise signs in and opens Live
+View. Debug builds only also
 accept `SWANN_PASSWORD` (used for the session, never saved) and `SWANN_VIEWER_SCREENSHOT=out.ppm`
 (saves the viewer's own window after 10 s), `SWANN_VIEWER_PROFILE=path` (another profile file)
 `SWANN_VIEWER_TAB=recordings` (start on that tab) and `SWANN_VIEWER_PLAY_FIRST=1|yesterday`
@@ -111,4 +261,7 @@ The script puts the Flatpak's libVLC and plugins on the library path for the spi
 
 ## Licence
 
-MIT OR Apache-2.0.
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Third-party notices, including the H.264 patent note for the built-in OpenH264 decoder, are in
+[docs/packaging/NOTICE.md](docs/packaging/NOTICE.md) and, in packages,
+`THIRD-PARTY-LICENSES.html`.

@@ -11,3 +11,4 @@
 *.avi
 .env
 *.local.toml
+/dist/

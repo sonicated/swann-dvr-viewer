@@ -1,8 +1,12 @@
+// Release builds on Windows are GUI-only (no console window); logs go to files.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod live;
 mod logging;
 mod recordings;
 mod secrets;
+mod settings;
 mod texture;
 
 use eframe::egui;
@@ -30,6 +34,8 @@ fn main() -> eframe::Result<()> {
             Some("No settings directory; settings will not be saved.".into()),
         ),
     };
+    // No saved profile yet: open the setup screen first.
+    let first_run = path.as_deref().is_some_and(|p| !p.exists());
     let vault = PasswordVault::new(secrets::os_store());
 
     eframe::run_native(
@@ -47,6 +53,7 @@ fn main() -> eframe::Result<()> {
                 path,
                 vault,
                 startup_error,
+                first_run,
             )))
         }),
     )

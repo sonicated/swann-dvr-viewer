@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/swann/fuzz"]
 members = [
     "apps/viewer",
     "crates/recorder-core",

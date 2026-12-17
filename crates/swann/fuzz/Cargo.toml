@@ -1,0 +1,43 @@
+[package]
+name = "swann-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+swann = { path = ".." }
+
+# Not part of the main workspace: fuzzing needs the nightly toolchain.
+[workspace]
+
+[[bin]]
+name = "message"
+path = "fuzz_targets/message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "replies"
+path = "fuzz_targets/replies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_stream"
+path = "fuzz_targets/media_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ysf"
+path = "fuzz_targets/ysf.rs"
+test = false
+doc = false
+bench = false
