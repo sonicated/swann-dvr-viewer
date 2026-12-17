@@ -1,183 +1,104 @@
 //! Live View: the selected channels in a grid of live tiles, one tile
-//! enlarged on double-click, and fullscreen.
+//! enlarged on double-click, and fullscreen. Which streams are open, and
+//! when, is decided by `viewer-core`'s [`LiveDriver`].
 
 pub mod layout;
-pub mod tile;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, StrokeKind};
-use recorder_core::{Capabilities, ChannelId, Profile, StreamQuality};
+use recorder_core::{
+    Capabilities, ChannelId, ConnectionConfig, Credentials, Profile, StreamQuality,
+};
+use viewer_core::live::{LiveDriver, LiveTile, QualityChoice, StreamEnv};
 
 use layout::{Cell, Layout};
-use tile::{LiveTile, StreamEnv};
 
 const GAP: f32 = 4.0;
-/// Minimum time between starting two streams.
-pub const START_STAGGER: std::time::Duration = std::time::Duration::from_millis(250);
-/// Streams allowed to be connecting at once.
-pub const MAX_CONNECTING: usize = 4;
 const LIVE_RED: Color32 = Color32::from_rgb(220, 30, 30);
 
-/// The per-view stream choice (spec "Stream quality selection").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QualityChoice {
-    /// Sub stream in grids, main stream for one enlarged camera, limited to
-    /// variants verified on the recorder.
-    Auto,
-    Main,
-    Sub,
-}
-
-impl QualityChoice {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Main => "Main stream",
-            Self::Sub => "Sub stream",
+/// The streams for live tiles, repainting on every picture: RTSP from the
+/// recorder, or drawn cameras in the demo build.
+pub fn stream_env(
+    config: ConnectionConfig,
+    creds: Credentials,
+    repaint: egui::Context,
+) -> StreamEnv {
+    let wake = Arc::new(move || repaint.request_repaint());
+    #[cfg(feature = "demo")]
+    {
+        let _ = (config, creds);
+        StreamEnv {
+            open: Arc::new(crate::demo::live_source),
+            wake,
         }
     }
-}
-
-/// The variant a tile uses. Auto never picks an unverified variant; the sub
-/// stream is the assumed default until verified (design decision 5).
-pub fn resolve(choice: QualityChoice, enlarged: bool, verified: &[StreamQuality]) -> StreamQuality {
-    match choice {
-        QualityChoice::Main => StreamQuality::Main,
-        QualityChoice::Sub => StreamQuality::Sub,
-        QualityChoice::Auto => {
-            let preferred = if enlarged {
-                StreamQuality::Main
-            } else {
-                StreamQuality::Sub
-            };
-            if verified.contains(&preferred) {
-                preferred
-            } else {
-                StreamQuality::Sub
-            }
-        }
-    }
-}
-
-/// The streams the view needs open: only visible tiles, each at its quality.
-pub fn wanted(
-    layout: Layout,
-    selected: &[ChannelId],
-    enlarged: Option<ChannelId>,
-    grid: QualityChoice,
-    single: QualityChoice,
-    verified: &[StreamQuality],
-) -> Vec<(ChannelId, StreamQuality)> {
-    match enlarged.filter(|c| selected.contains(c)) {
-        Some(ch) => vec![(ch, resolve(single, true, verified))],
-        None => layout::assign(layout, selected)
-            .into_iter()
-            .flatten()
-            .map(|ch| (ch, resolve(grid, false, verified)))
-            .collect(),
-    }
+    #[cfg(not(feature = "demo"))]
+    StreamEnv::rtsp(config, creds, wake)
 }
 
 pub struct LiveView {
     pub layout: Layout,
-    selected: Vec<ChannelId>,
-    tiles: BTreeMap<ChannelId, LiveTile>,
-    env: StreamEnv,
-    enlarged: Option<ChannelId>,
-    grid_quality: QualityChoice,
-    single_quality: QualityChoice,
-    verified: Vec<StreamQuality>,
-    active: bool,
-    last_start: Option<Instant>,
+    driver: LiveDriver,
+    /// Each tile's last picture, kept until the tile is stopped.
+    textures: BTreeMap<ChannelId, (u64, Option<egui::TextureHandle>)>,
 }
 
 impl LiveView {
     pub fn new(profile: &Profile, caps: &Capabilities, env: StreamEnv) -> Self {
-        let selected = profile.selected_channels();
-        let tiles = selected
-            .iter()
-            .map(|&id| {
-                (
-                    id,
-                    LiveTile::new(id, profile.display_name(id, None), StreamQuality::Sub),
-                )
-            })
+        let cameras: Vec<(ChannelId, String)> = profile
+            .selected_channels()
+            .into_iter()
+            .map(|id| (id, profile.display_name(id, None)))
             .collect();
         Self {
-            layout: Layout::default_for(selected.len()),
-            selected,
-            tiles,
-            env,
-            enlarged: None,
-            grid_quality: QualityChoice::Auto,
-            single_quality: QualityChoice::Auto,
-            verified: caps.verified_live_streams.clone(),
-            active: true,
-            last_start: None,
+            layout: Layout::default_for(cameras.len()),
+            driver: LiveDriver::new(cameras, caps.verified_live_streams.clone(), env),
+            textures: BTreeMap::new(),
         }
     }
 
     pub fn enlarge(&mut self, channel: Option<ChannelId>) {
-        self.enlarged = channel.filter(|c| self.selected.contains(c));
+        self.driver.enlarge(channel);
     }
 
-    /// Open exactly the wanted streams: tiles that are no longer visible, or
-    /// whose quality changed, close their session first; new sessions start
-    /// staggered with bounded concurrency (live-view spec, design decision 5).
+    /// Open exactly the streams of the tiles on screen (see [`LiveDriver::sync`]).
     pub fn sync(&mut self, now: Instant) {
-        if !self.active {
-            return;
+        let visible = layout::assign(self.layout, self.driver.selected())
+            .into_iter()
+            .flatten()
+            .collect();
+        self.driver.set_visible(visible);
+        self.driver.sync(now);
+    }
+
+    /// Advance the tiles and upload their new pictures.
+    fn update(&mut self, ctx: &egui::Context, now: Instant) {
+        let driver = &self.driver;
+        self.textures
+            .retain(|id, (stops, _)| driver.tile(*id).is_some_and(|t| t.stops() == *stops));
+        for (id, p) in self.driver.update(now) {
+            let stops = self.driver.tile(id).map_or(0, LiveTile::stops);
+            let (_, texture) = self.textures.entry(id).or_insert((stops, None));
+            let name = format!("live-{}", id.get());
+            crate::texture::upload(ctx, texture, name, p.width, p.height, &p.rgba);
         }
-        let want = wanted(
-            self.layout,
-            &self.selected,
-            self.enlarged,
-            self.grid_quality,
-            self.single_quality,
-            &self.verified,
-        );
-        for (id, tile) in &mut self.tiles {
-            match want.iter().find(|(c, _)| c == id) {
-                Some(&(_, q)) => tile.set_quality(q, &self.env),
-                None if tile.is_running() => tile.stop(&self.env),
-                None => {}
-            }
-        }
-        let mut connecting = self.tiles.values().filter(|t| t.is_connecting()).count();
-        for (id, _) in &want {
-            let due = self
-                .last_start
-                .is_none_or(|t| now.saturating_duration_since(t) >= START_STAGGER);
-            if !due || connecting >= MAX_CONNECTING {
-                break;
-            }
-            if let Some(tile) = self.tiles.get_mut(id).filter(|t| !t.is_running()) {
-                tile.start(&self.env, now);
-                self.last_start = Some(now);
-                connecting += 1;
-            }
-        }
+    }
+
+    fn texture(&self, channel: ChannelId) -> Option<&egui::TextureHandle> {
+        self.textures.get(&channel).and_then(|(_, t)| t.as_ref())
     }
 
     /// Leaving Live View (e.g. for Recordings) closes every stream; coming
     /// back reopens the visible ones.
     pub fn set_active(&mut self, active: bool) {
-        if self.active && !active {
-            self.stop_all();
-        }
-        self.active = active;
+        self.driver.set_active(active);
     }
 
     pub fn stop_all(&mut self) {
-        for tile in self.tiles.values_mut() {
-            tile.stop(&self.env);
-        }
-        tracing::info!(
-            "live view stopped; {} stream(s) still closing",
-            tile::open_streams()
-        );
+        self.driver.stop_all();
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -189,8 +110,8 @@ impl LiveView {
         });
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         if escape {
-            if self.enlarged.is_some() {
-                self.enlarged = None;
+            if self.driver.enlarged().is_some() {
+                self.driver.enlarge(None);
             } else if fullscreen {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             }
@@ -203,26 +124,26 @@ impl LiveView {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
         ui.horizontal(|ui| {
-            let choice = if let Some(ch) = self.enlarged {
+            let choice = if let Some(ch) = self.driver.enlarged() {
                 if ui
                     .button("◀ Grid")
                     .on_hover_text("Double-click or Escape")
                     .clicked()
                 {
-                    self.enlarged = None;
+                    self.driver.enlarge(None);
                 }
                 let name = self
-                    .tiles
-                    .get(&ch)
+                    .driver
+                    .tile(ch)
                     .map_or_else(|| ch.to_string(), |t| t.name.clone());
                 ui.strong(name);
-                &mut self.single_quality
+                &mut self.driver.single_quality
             } else {
                 ui.label("Layout:");
                 for l in Layout::ALL {
                     ui.selectable_value(&mut self.layout, l, l.label());
                 }
-                &mut self.grid_quality
+                &mut self.driver.grid_quality
             };
             ui.separator();
             egui::ComboBox::from_id_salt("quality")
@@ -232,7 +153,7 @@ impl LiveView {
                         ui.selectable_value(choice, q, q.label());
                     }
                 });
-            if self.verified.is_empty() {
+            if self.driver.verified().is_empty() {
                 ui.weak(
                     "Auto stays on the sub stream: no stream variant is verified on this firmware",
                 );
@@ -253,9 +174,16 @@ impl LiveView {
                     .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
             }
             #[cfg(debug_assertions)]
-            ui.weak(format!("open streams: {}", tile::open_streams()));
-            let hidden = self.selected.len().saturating_sub(self.layout.capacity());
-            if self.enlarged.is_none() && hidden > 0 {
+            ui.weak(format!(
+                "open streams: {}",
+                viewer_core::live::open_streams()
+            ));
+            let hidden = self
+                .driver
+                .selected()
+                .len()
+                .saturating_sub(self.layout.capacity());
+            if self.driver.enlarged().is_none() && hidden > 0 {
                 ui.weak(format!(
                     "{hidden} selected camera(s) not shown in this layout"
                 ));
@@ -269,9 +197,7 @@ impl LiveView {
         self.toolbar(ui);
         let now = Instant::now();
         self.sync(now);
-        for tile in self.tiles.values_mut() {
-            tile.update(&ctx, &self.env, now);
-        }
+        self.update(&ctx, now);
 
         let area = ui.available_rect_before_wrap();
         let painter = ui.painter_at(area);
@@ -281,28 +207,28 @@ impl LiveView {
             w: area.width(),
             h: area.height(),
         };
-        let (cells, assigned) = match self.enlarged {
+        let (cells, assigned) = match self.driver.enlarged() {
             Some(ch) => (vec![whole], vec![Some(ch)]),
             None => (
                 layout::cells(self.layout, whole, GAP),
-                layout::assign(self.layout, &self.selected),
+                layout::assign(self.layout, self.driver.selected()),
             ),
         };
         let mut toggle = None;
         for (i, (cell, channel)) in cells.iter().zip(assigned).enumerate() {
             let rect = to_rect(*cell);
             painter.rect_filled(rect, 2.0, Color32::from_gray(18));
-            let Some(tile) = channel.and_then(|id| self.tiles.get(&id)) else {
+            let Some(tile) = channel.and_then(|id| self.driver.tile(id)) else {
                 continue; // unused cell: stays empty
             };
-            draw_tile(&painter, rect, tile);
+            draw_tile(&painter, rect, tile, self.texture(tile.channel));
             let response = ui.interact(rect, ui.id().with(("tile", i)), egui::Sense::click());
             if response.double_clicked() {
                 toggle = Some(tile.channel);
             }
         }
         if let Some(ch) = toggle {
-            let next = if self.enlarged.is_some() {
+            let next = if self.driver.enlarged().is_some() {
                 None
             } else {
                 Some(ch)
@@ -318,9 +244,14 @@ fn to_rect(c: Cell) -> Rect {
     Rect::from_min_size(egui::pos2(c.x, c.y), egui::vec2(c.w, c.h))
 }
 
-fn draw_tile(painter: &egui::Painter, rect: Rect, tile: &LiveTile) {
+fn draw_tile(
+    painter: &egui::Painter,
+    rect: Rect,
+    tile: &LiveTile,
+    texture: Option<&egui::TextureHandle>,
+) {
     let badge = tile.badge();
-    if let (true, Some(t)) = (badge.show_last_picture, tile.texture()) {
+    if let (true, Some(t)) = (badge.show_last_picture, texture) {
         let [w, h] = t.size();
         let pic = to_rect(layout::fit(
             Cell {
@@ -390,182 +321,65 @@ fn draw_tile(painter: &egui::Painter, rect: Rect, tile: &LiveTile) {
 mod tests {
     use std::time::Duration;
 
-    use recorder_core::{ConnectionConfig, Credentials};
-
     use super::*;
-    use QualityChoice::{Auto, Main, Sub};
-    use StreamQuality as Q;
+    use viewer_core::live::open_streams;
 
-    fn chans(n: u8) -> Vec<ChannelId> {
-        (1..=n).filter_map(ChannelId::new).collect()
-    }
+    const BOTH: [StreamQuality; 2] = [StreamQuality::Main, StreamQuality::Sub];
+
     fn ch(n: u8) -> ChannelId {
         ChannelId::new(n).expect("ch")
-    }
-    const BOTH: [Q; 2] = [Q::Main, Q::Sub];
-
-    #[test]
-    fn grid_uses_sub_and_enlarged_uses_main_when_verified() {
-        let grid = wanted(Layout::TwoByTwo, &chans(4), None, Auto, Auto, &BOTH);
-        assert_eq!(
-            grid,
-            chans(4)
-                .into_iter()
-                .map(|c| (c, Q::Sub))
-                .collect::<Vec<_>>()
-        );
-        let big = wanted(Layout::TwoByTwo, &chans(4), Some(ch(3)), Auto, Auto, &BOTH);
-        assert_eq!(
-            big,
-            vec![(ch(3), Q::Main)],
-            "only the enlarged stream stays open"
-        );
-    }
-
-    #[test]
-    fn auto_never_picks_an_unverified_variant() {
-        assert_eq!(resolve(Auto, true, &[]), Q::Sub);
-        assert_eq!(resolve(Auto, true, &[Q::Sub]), Q::Sub);
-        assert_eq!(
-            resolve(Auto, false, &[Q::Main]),
-            Q::Sub,
-            "sub is the assumed default"
-        );
-        // An explicit choice is the user's to make.
-        assert_eq!(resolve(Main, false, &[]), Q::Main);
-        assert_eq!(resolve(Sub, true, &BOTH), Q::Sub);
-    }
-
-    #[test]
-    fn per_view_overrides_are_independent() {
-        let grid = wanted(Layout::One, &chans(2), None, Main, Sub, &BOTH);
-        assert_eq!(grid, vec![(ch(1), Q::Main)]);
-        let big = wanted(Layout::One, &chans(2), Some(ch(2)), Main, Sub, &BOTH);
-        assert_eq!(big, vec![(ch(2), Q::Sub)]);
-    }
-
-    #[test]
-    fn enlarging_an_unselected_channel_shows_the_grid() {
-        let w = wanted(Layout::TwoByTwo, &chans(2), Some(ch(7)), Auto, Auto, &BOTH);
-        assert_eq!(w.len(), 2);
     }
 
     fn wait_for_streams(n: usize) {
         let deadline = Instant::now() + Duration::from_secs(3);
-        while tile::open_streams() != n {
+        while open_streams() != n {
             assert!(
                 Instant::now() < deadline,
                 "open streams {} != {n}",
-                tile::open_streams()
+                open_streams()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    /// A view of real tiles against a local server that accepts but never
-    /// answers, so sessions stay open (connecting) while the view changes.
-    fn silent_view(profile: &Profile) -> (LiveView, std::net::TcpListener) {
+    #[test]
+    fn only_the_layouts_tiles_stream() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let config = ConnectionConfig {
             host: "127.0.0.1".into(),
             rtsp_port: server.local_addr().expect("addr").port(),
             ..Default::default()
         };
-        let env = StreamEnv {
+        let env = StreamEnv::rtsp(
             config,
-            creds: Credentials::new("u", "live-view-test-password"),
-            repaint: egui::Context::default(),
-        };
+            Credentials::new("u", "live-view-test-password"),
+            Arc::new(|| {}),
+        );
         let caps = Capabilities {
             verified_live_streams: BOTH.to_vec(),
             ..Default::default()
         };
-        (LiveView::new(profile, &caps, env), server)
-    }
-
-    /// Advance a synthetic clock one stagger step at a time until every
-    /// wanted stream has started; returns the clock.
-    fn settle(view: &mut LiveView, mut now: Instant) -> Instant {
-        for _ in 0..20 {
-            view.sync(now);
-            now += START_STAGGER;
-        }
-        now
-    }
-
-    fn running(view: &LiveView) -> usize {
-        view.tiles.values().filter(|t| t.is_running()).count()
-    }
-
-    // Tests that open streams share the global count, so they run in one test.
-    #[test]
-    fn stream_sessions_are_staggered_and_never_leak() {
-        // Staggered start with bounded concurrency: one start per step, at
-        // most MAX_CONNECTING connecting (the silent server never answers).
-        let mut eight = Profile::default();
-        for c in ChannelId::all() {
-            eight.set_selected(c, true);
-        }
-        let (mut view, _server) = silent_view(&eight);
-        let t0 = Instant::now();
-        view.sync(t0);
-        view.sync(t0 + START_STAGGER / 2);
-        assert_eq!(running(&view), 1, "one start per stagger step");
-        view.sync(t0 + START_STAGGER);
-        assert_eq!(running(&view), 2);
-        settle(&mut view, t0 + START_STAGGER * 2);
-        assert_eq!(running(&view), MAX_CONNECTING, "bounded concurrency");
-        view.stop_all();
-        wait_for_streams(0);
-        drop(view);
-
-        // Superseded sessions close: enlarge swaps four sub streams for one main.
-        let (mut view, _server) = silent_view(&Profile::default());
-        let mut now = settle(&mut view, Instant::now());
-        wait_for_streams(4);
-        view.enlarge(Some(ch(2)));
-        now = settle(&mut view, now);
-        wait_for_streams(1);
-        assert_eq!(
-            view.tiles[&ch(2)].quality,
-            Q::Main,
-            "sub session replaced by main"
-        );
-        view.enlarge(None);
-        now = settle(&mut view, now);
-        wait_for_streams(4);
-        assert!(view.tiles.values().all(|t| t.quality == Q::Sub));
-
-        // 100 tab, layout and enlarge toggles: after each, exactly the visible
-        // streams are open; afterwards none are.
-        for i in 0..100 {
-            match i % 5 {
-                0 => view.set_active(false), // to Recordings
-                1 => view.set_active(true),  // back to Live View
-                2 => view.layout = Layout::ALL[(i / 5) % Layout::ALL.len()],
-                3 => view.enlarge(Some(ch(1 + (i % 4) as u8))),
-                _ => view.enlarge(None),
+        let mut view = LiveView::new(&Profile::default(), &caps, env);
+        let mut now = Instant::now();
+        for layout in [Layout::One, Layout::TwoByTwo, Layout::One] {
+            view.layout = layout;
+            for _ in 0..20 {
+                view.sync(now);
+                now += viewer_core::live::START_STAGGER;
             }
-            now = settle(&mut view, now);
-            let expected = if view.active {
-                wanted(
-                    view.layout,
-                    &view.selected,
-                    view.enlarged,
-                    view.grid_quality,
-                    view.single_quality,
-                    &view.verified,
-                )
-                .len()
-            } else {
-                0
-            };
-            assert_eq!(running(&view), expected, "toggle {i}");
-            wait_for_streams(expected);
+            let running: Vec<ChannelId> = view
+                .driver
+                .tiles()
+                .filter(|t| t.is_running())
+                .map(|t| t.channel)
+                .collect();
+            let shown: Vec<ChannelId> = layout::assign(layout, view.driver.selected())
+                .into_iter()
+                .flatten()
+                .collect();
+            assert_eq!(running, shown, "{layout:?}");
         }
-        view.set_active(false);
-        wait_for_streams(0);
-        drop(view);
+        view.stop_all();
         wait_for_streams(0);
     }
 
@@ -591,9 +405,7 @@ mod tests {
         loop {
             let now = Instant::now();
             view.sync(now);
-            for t in view.tiles.values_mut() {
-                t.update(ctx, &view.env, now);
-            }
+            view.update(ctx, now);
             if done(view) {
                 return;
             }
@@ -602,8 +414,8 @@ mod tests {
         }
     }
 
-    fn picture_size(t: &LiveTile) -> Option<[usize; 2]> {
-        t.texture().map(|x| x.size())
+    fn picture_size(v: &LiveView, t: &LiveTile) -> Option<[usize; 2]> {
+        v.texture(t.channel).map(|x| x.size())
     }
 
     /// Opt-in (task 6.4): `cargo test -p viewer -- --ignored dvr_enlarge`.
@@ -631,11 +443,11 @@ mod tests {
             },
             |_| {},
         );
-        let env = StreamEnv {
+        let env = StreamEnv::rtsp(
             config,
-            creds: Credentials::new(local("user").unwrap_or_else(|| "admin".into()), password),
-            repaint: ctx.clone(),
-        };
+            Credentials::new(local("user").unwrap_or_else(|| "admin".into()), password),
+            Arc::new(|| {}),
+        );
         let caps = Capabilities {
             verified_live_streams: BOTH.to_vec(),
             ..Default::default()
@@ -643,27 +455,29 @@ mod tests {
         let mut view = LiveView::new(&Profile::default(), &caps, env);
         let sub = [704, 480];
         let all_live_sub = |v: &LiveView| {
-            v.tiles
-                .values()
-                .all(|t| t.badge().live && picture_size(t) == Some(sub))
+            v.driver
+                .tiles()
+                .all(|t| t.badge().live && picture_size(v, t) == Some(sub))
         };
         run_until(&mut view, &ctx, 10, "four live sub streams", all_live_sub);
-        assert_eq!(tile::open_streams(), 4);
+        assert_eq!(open_streams(), 4);
 
         view.enlarge(Some(ch(2)));
         run_until(&mut view, &ctx, 10, "CH2 main stream", |v| {
-            let t = &v.tiles[&ch(2)];
-            t.badge().live && picture_size(t) == Some([2560, 1944]) && tile::open_streams() == 1
+            let Some(t) = v.driver.tile(ch(2)) else {
+                return false;
+            };
+            t.badge().live && picture_size(v, t) == Some([2560, 1944]) && open_streams() == 1
         });
         assert!(view
-            .tiles
-            .iter()
-            .filter(|(c, _)| **c != ch(2))
-            .all(|(_, t)| !t.is_running()));
+            .driver
+            .tiles()
+            .filter(|t| t.channel != ch(2))
+            .all(|t| !t.is_running()));
 
         view.enlarge(None);
         run_until(&mut view, &ctx, 10, "back to four sub streams", |v| {
-            all_live_sub(v) && tile::open_streams() == 4
+            all_live_sub(v) && open_streams() == 4
         });
 
         view.stop_all();

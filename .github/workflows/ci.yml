@@ -23,7 +23,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo clippy -p viewer --features demo --all-targets --locked -- -D warnings
+      - run: cargo clippy -p viewer-core --features demo --all-targets --locked -- -D warnings
       - run: cargo test -p viewer --features demo --locked demo
+      - run: cargo test -p viewer-core --features demo --locked demo
 
   fuzz:
     # Short fuzzing pass over every parser of recorder data (task 9.1).

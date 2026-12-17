@@ -66,16 +66,7 @@ impl Filters {
     }
 }
 
-/// What to search, ready for the search runner.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SearchRequest {
-    Range(RecordingQuery),
-    /// The runner asks the recorder for its archive bounds first.
-    AllRetained {
-        channels: Vec<ChannelId>,
-        kind: Option<RecordingKind>,
-    },
-}
+pub use super::search::SearchRequest;
 
 /// Turn the filters into a request: local calendar days in the recorder's
 /// zone, half-open `[first day 00:00, day after last 00:00)`.

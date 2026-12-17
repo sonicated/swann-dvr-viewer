@@ -1,95 +1,25 @@
-//! Playback of one recording at a time (spec "Recording playback").
+//! Playback panel (spec "Recording playback"); the session and the replay
+//! opener live in `viewer-core`.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
-use media::{
-    MediaError, Next, OpenH264Decoder, Pacing, Player, PlayerOptions, PlayerState, Source,
-};
-use recorder_core::connection::failure_message;
 use recorder_core::time::RecorderClock;
-use recorder_core::{BackendError, Recording};
+use recorder_core::Recording;
+use viewer_core::playback::{clock_text, Controls, DownloadJob, PlaybackSession};
+pub use viewer_core::playback::{replay_opener, Opener};
 
-use super::download::{self, Control, DownloadError, Format};
-
-/// Playback sources alive (open DVR replay connections), counted until the
-/// source is dropped (single-session and leak checks).
-static SESSIONS: AtomicUsize = AtomicUsize::new(0);
-
-pub fn open_sessions() -> usize {
-    SESSIONS.load(Ordering::SeqCst)
-}
-
-/// Wraps a source so its lifetime is counted.
-pub struct Counted(Box<dyn Source>);
-
-impl Counted {
-    pub fn new(inner: Box<dyn Source>) -> Self {
-        SESSIONS.fetch_add(1, Ordering::SeqCst);
-        Self(inner)
-    }
-}
-
-impl Source for Counted {
-    fn next(&mut self, timeout: Duration) -> Result<Next, MediaError> {
-        self.0.next(timeout)
-    }
-    fn can_seek(&self) -> bool {
-        self.0.can_seek()
-    }
-    fn seek(&mut self, to: Duration) -> Result<(), MediaError> {
-        self.0.seek(to)
-    }
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        SESSIONS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// An opened recording, ready to play.
-pub struct Opened {
-    pub source: Counted,
-    pub seek_supported: bool,
-}
-
-/// Opens `recording` off the UI thread and sends the result.
-pub type Opener = Arc<dyn Fn(Recording, Sender<Result<Opened, BackendError>>) + Send + Sync>;
-
-enum State {
-    Idle,
-    Opening(u64, Receiver<Result<Opened, BackendError>>),
-    Playing {
-        player: Player,
-        seek_supported: bool,
-    },
-    Failed(BackendError),
-}
-
-/// What the transport bar offers, with a reason for anything disabled.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Controls {
-    pub play_pause: Option<&'static str>,
-    pub stop: bool,
-    pub seek: Result<(), String>,
-    pub retry: bool,
-}
+use super::download::{self, Format};
 
 pub struct PlaybackView {
-    opener: Opener,
+    session: PlaybackSession,
+    /// Set on the first frame; repainted from the player's threads.
+    repaint: Arc<OnceLock<egui::Context>>,
     clock: RecorderClock,
-    recording: Option<Recording>,
     camera: String,
-    state: State,
-    generation: u64,
     texture: Option<egui::TextureHandle>,
-    /// Where to resume after a failure (retry).
-    resume_at: Duration,
     scrub: Option<f32>,
     /// The video alone fills the screen (no other UI).
     video_fullscreen: bool,
@@ -105,22 +35,23 @@ pub struct PlaybackView {
     download_result: Option<Result<PathBuf, String>>,
 }
 
-struct DownloadJob {
-    ctl: Control,
-    result: Receiver<Result<PathBuf, DownloadError>>,
-}
-
 impl PlaybackView {
     pub fn new(opener: Opener, clock: RecorderClock) -> Self {
+        let repaint: Arc<OnceLock<egui::Context>> = Arc::default();
+        let wake = repaint.clone();
         Self {
-            opener,
+            session: PlaybackSession::new(
+                opener,
+                Arc::new(move || {
+                    if let Some(ctx) = wake.get() {
+                        ctx.request_repaint();
+                    }
+                }),
+            ),
+            repaint,
             clock,
-            recording: None,
             camera: String::new(),
-            state: State::Idle,
-            generation: 0,
             texture: None,
-            resume_at: Duration::ZERO,
             scrub: None,
             video_fullscreen: false,
             fullscreen_since: None,
@@ -134,230 +65,87 @@ impl PlaybackView {
     }
 
     pub fn recording(&self) -> Option<&Recording> {
-        self.recording.as_ref()
+        self.session.recording()
     }
 
     pub fn is_active(&self) -> bool {
-        !matches!(self.state, State::Idle)
+        self.session.is_active()
     }
 
     /// Play `rec` from its start. Any earlier session is closed first.
     pub fn open(&mut self, rec: Recording, camera: String) {
         self.close();
-        self.recording = Some(rec);
         self.camera = camera;
-        self.resume_at = Duration::ZERO;
-        self.start();
-    }
-
-    fn start(&mut self) {
-        let Some(rec) = self.recording.clone() else {
-            return;
-        };
-        self.generation += 1;
-        let (tx, rx) = mpsc::channel();
-        (self.opener)(rec, tx);
-        self.state = State::Opening(self.generation, rx);
+        self.session.open(rec);
     }
 
     /// Close the session (if any); the selection stays for Retry or Play.
     pub fn close(&mut self) {
-        let old = std::mem::replace(&mut self.state, State::Idle);
-        if let State::Playing { player, .. } = old {
-            // Stopping joins the replay threads; keep it off the UI thread.
-            let _ = std::thread::Builder::new()
-                .name("playback-close".into())
-                .spawn(move || player.stop());
-        }
-        // An open still in flight is dropped (with its source) on arrival.
+        self.session.close();
+        self.clear_video();
+    }
+
+    fn clear_video(&mut self) {
         self.texture = None;
         if std::mem::take(&mut self.video_fullscreen) {
             self.restore_window = true;
         }
         self.scrub = None;
-        tracing::debug!(
-            "playback closed; {} replay session(s) open",
-            open_sessions()
-        );
     }
 
     pub fn retry(&mut self) {
         self.close();
-        self.start();
+        self.session.retry();
     }
 
     pub fn controls(&self, seek_capability: bool) -> Controls {
-        match &self.state {
-            State::Idle => Controls {
-                play_pause: self.recording.as_ref().map(|_| "Play"),
-                stop: false,
-                seek: Err("Start playback to seek".into()),
-                retry: false,
-            },
-            State::Opening(..) => Controls {
-                play_pause: None,
-                stop: true,
-                seek: Err("Opening…".into()),
-                retry: false,
-            },
-            State::Playing {
-                player,
-                seek_supported,
-            } => Controls {
-                play_pause: Some(match player.state() {
-                    PlayerState::Paused | PlayerState::Ended => "Play",
-                    _ => "Pause",
-                }),
-                stop: true,
-                seek: if !seek_capability {
-                    Err("This recorder does not support seeking in recordings".into())
-                } else if !seek_supported {
-                    Err("Seeking is not available for this recording".into())
-                } else {
-                    Ok(())
-                },
-                retry: false,
-            },
-            State::Failed(e) => Controls {
-                play_pause: None,
-                stop: false,
-                seek: Err("Playback failed".into()),
-                retry: !matches!(e, BackendError::RecordingUnavailable) && !e.is_terminal_auth(),
-            },
-        }
+        self.session.controls(seek_capability)
     }
 
     pub fn error(&self) -> Option<String> {
-        match &self.state {
-            State::Failed(BackendError::RecordingUnavailable) => Some(
-                "This recording is no longer on the recorder (overwritten or deleted). The list is \
-                 unchanged; choose another recording."
-                    .into(),
-            ),
-            State::Failed(e) if e.is_transient() => Some(format!(
-                "Playback stopped: {} Retry continues from {}.",
-                failure_message(e),
-                clock_text(self.resume_at)
-            )),
-            State::Failed(e) => Some(format!("Playback failed: {}", failure_message(e))),
-            _ => None,
-        }
+        self.session.error()
     }
 
     pub fn position(&self) -> Option<Duration> {
-        match &self.state {
-            State::Playing { player, .. } => player.position(),
-            _ => None,
-        }
+        self.session.position()
     }
 
-    /// Advance: receive an opened source, take pictures, notice failures.
+    /// Advance the session and upload its newest picture.
     pub fn update(&mut self, ctx: &egui::Context) {
-        if let State::Opening(gen, rx) = &self.state {
-            let gen = *gen;
-            match rx.try_recv() {
-                Ok(_) if gen != self.generation => {} // superseded: dropped here
-                Ok(Ok(opened)) => self.play(ctx, opened),
-                Ok(Err(e)) => self.state = State::Failed(e),
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.state = State::Failed(BackendError::Protocol("opening stopped".into()))
-                }
-            }
+        self.repaint.get_or_init(|| ctx.clone());
+        let was_playing = self.session.is_playing();
+        if let Some(p) = self.session.update() {
+            crate::texture::upload(
+                ctx,
+                &mut self.texture,
+                "playback",
+                p.width,
+                p.height,
+                &p.rgba,
+            );
         }
-        if let State::Playing { player, .. } = &self.state {
-            if let Some(p) = player.take_picture() {
-                crate::texture::upload(
-                    ctx,
-                    &mut self.texture,
-                    "playback",
-                    p.width,
-                    p.height,
-                    &p.rgba,
-                );
-            }
-            if let Some(pos) = player.position() {
-                self.resume_at = pos;
-            }
-            if let PlayerState::Failed(e) = player.state() {
-                let err: BackendError = e.into();
-                self.close();
-                self.state = State::Failed(err);
-            }
-        }
-    }
-
-    fn play(&mut self, ctx: &egui::Context, opened: Opened) {
-        let repaint = ctx.clone();
-        let decoder = match OpenH264Decoder::new() {
-            Ok(d) => d,
-            Err(e) => {
-                self.state = State::Failed(e.into());
-                return;
-            }
-        };
-        match Player::open(
-            Box::new(opened.source),
-            Box::new(decoder),
-            PlayerOptions {
-                pacing: Pacing::Realtime,
-                on_frame: Some(Arc::new(move || repaint.request_repaint())),
-            },
-        ) {
-            Ok(player) => {
-                if self.resume_at > Duration::ZERO && opened.seek_supported {
-                    let _ = player.seek(self.resume_at);
-                }
-                self.state = State::Playing {
-                    player,
-                    seek_supported: opened.seek_supported,
-                };
-            }
-            Err(e) => self.state = State::Failed(e.into()),
+        if was_playing && self.session.error().is_some() {
+            self.clear_video();
         }
     }
 
     pub fn toggle_pause(&mut self) {
-        match &self.state {
-            State::Playing { player, .. } => match player.state() {
-                PlayerState::Paused => player.play(),
-                PlayerState::Ended => {
-                    let _ = player.seek(Duration::ZERO);
-                    player.play();
-                }
-                _ => player.pause(),
-            },
-            State::Idle if self.recording.is_some() => self.start(),
-            _ => {}
-        }
+        self.session.toggle_pause();
     }
 
     pub fn seek(&mut self, to: Duration) {
-        if let State::Playing { player, .. } = &self.state {
-            let _ = player.seek(to);
-            self.resume_at = to;
-        }
+        self.session.seek(to);
     }
 
     fn duration(&self) -> Duration {
-        self.recording
-            .as_ref()
-            .and_then(|r| {
-                r.duration
-                    .or_else(|| r.end.and_then(|e| (e - r.start).to_std().ok()))
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn is_downloading(&self) -> bool {
-        self.download.is_some()
+        self.session.duration()
     }
 
     /// Download the selected recording into the chosen folder (spec
     /// "Download recordings"). It opens its own replay over the shared
     /// sign-in, so playback can continue meanwhile.
     pub fn start_download(&mut self) {
-        let Some(rec) = self.recording.clone() else {
+        let Some(rec) = self.session.recording().cloned() else {
             return;
         };
         if self.download.is_some() {
@@ -374,80 +162,40 @@ impl PlaybackView {
             self.download_format,
         );
         let dest = download::unique_path(&dir, &name);
-        let (format, duration) = (self.download_format, self.duration());
-        let ctl = Control::default();
-        let (tx, rx) = mpsc::channel();
-        let opener = self.opener.clone();
-        let thread_ctl = ctl.clone();
-        let spawned = std::thread::Builder::new()
-            .name("download".into())
-            .spawn(move || {
-                let (otx, orx) = mpsc::channel();
-                opener(rec, otx);
-                let result = match orx.recv_timeout(Duration::from_secs(30)) {
-                    Ok(Ok(mut opened)) => {
-                        download::to_file(&mut opened.source, &dest, format, duration, &thread_ctl)
-                    }
-                    Ok(Err(e)) => Err(DownloadError::Failed(failure_message(&e))),
-                    Err(_) => Err(DownloadError::Failed(
-                        "the recorder did not start the download".into(),
-                    )),
-                };
-                let _ = tx.send(result);
-            });
-        match spawned {
-            Ok(_) => {
-                self.download = Some(DownloadJob { ctl, result: rx });
+        match DownloadJob::start(
+            self.session.opener().clone(),
+            rec,
+            dest,
+            self.download_format,
+        ) {
+            Ok(job) => {
+                self.download = Some(job);
                 self.download_result = None;
             }
-            Err(e) => {
-                self.download_result = Some(Err(format!("could not start the download: {e}")))
-            }
+            Err(e) => self.download_result = Some(Err(e)),
         }
     }
 
     /// On exit: cancel a running download and give it a moment to remove
     /// its partial file.
     pub fn cancel_download_and_wait(&mut self) {
-        if !self.is_downloading() {
-            return;
+        if let Some(job) = self.download.take() {
+            job.cancel_and_wait();
         }
-        self.cancel_download();
-        if let Some(job) = &self.download {
-            let _ = job.result.recv_timeout(Duration::from_secs(3));
-        }
-        self.download = None;
     }
 
     pub fn cancel_download(&self) {
         if let Some(j) = &self.download {
-            j.ctl
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            j.cancel();
         }
     }
 
     fn poll_download(&mut self) {
-        let Some(job) = &self.download else {
+        let Some(outcome) = self.download.as_ref().and_then(DownloadJob::poll) else {
             return;
         };
-        let outcome = match job.result.try_recv() {
-            Ok(r) => r,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                Err(DownloadError::Failed("the download stopped".into()))
-            }
-        };
         self.download = None;
-        self.download_result = match outcome {
-            Ok(path) => Some(Ok(path)),
-            Err(DownloadError::Cancelled) => {
-                Some(Err("Download cancelled; no file was kept.".into()))
-            }
-            Err(e) => Some(Err(format!(
-                "Download failed: {e}. No partial file was kept."
-            ))),
-        };
+        self.download_result = Some(outcome);
     }
 
     fn download_row(&mut self, ui: &mut egui::Ui) {
@@ -469,7 +217,7 @@ impl PlaybackView {
             });
             match &self.download {
                 Some(job) => {
-                    let done = job.ctl.permille.load(std::sync::atomic::Ordering::Relaxed);
+                    let done = job.permille();
                     ui.add(
                         egui::ProgressBar::new(done as f32 / 1000.0)
                             .desired_width(160.0)
@@ -482,7 +230,7 @@ impl PlaybackView {
                 }
                 None => {
                     if ui
-                        .add_enabled(self.recording.is_some(), egui::Button::new("Download"))
+                        .add_enabled(self.recording().is_some(), egui::Button::new("Download"))
                         .on_hover_text(
                             "Save this recording without re-encoding; the recorder keeps its copy",
                         )
@@ -550,7 +298,7 @@ impl PlaybackView {
                 egui::FontId::proportional(15.0),
                 Color32::LIGHT_RED,
             );
-        } else if matches!(self.state, State::Opening(..)) {
+        } else if self.session.is_opening() {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -610,7 +358,7 @@ impl PlaybackView {
         }
         let mut nav = None;
         let controls = self.controls(seek_capability);
-        let info = self.recording.as_ref().map(|r| {
+        let info = self.recording().map(|r| {
             let start = self.clock.to_local(r.start).format("%Y-%m-%d %H:%M:%S");
             format!(
                 "{} · {start} · {}",
@@ -638,12 +386,15 @@ impl PlaybackView {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
-        if response.double_clicked() && self.recording.is_some() {
+        if response.double_clicked() && self.recording().is_some() {
             self.enter_fullscreen(ui.ctx());
         }
 
         let total = self.duration();
-        let pos = self.position().unwrap_or(self.resume_at).min(total);
+        let pos = self
+            .position()
+            .unwrap_or(self.session.resume_at())
+            .min(total);
         ui.horizontal(|ui| {
             if ui.button("⏮").on_hover_text("Previous recording").clicked() {
                 nav = Some(Nav::Previous);
@@ -662,8 +413,8 @@ impl PlaybackView {
                 .add_enabled(controls.stop, egui::Button::new("Stop"))
                 .clicked()
             {
-                self.close();
-                self.resume_at = Duration::ZERO;
+                self.session.stop();
+                self.clear_video();
             }
             if ui.button("⏭").on_hover_text("Next recording").clicked() {
                 nav = Some(Nav::Next);
@@ -706,52 +457,12 @@ pub enum Nav {
     Next,
 }
 
-fn clock_text(d: Duration) -> String {
-    let s = d.as_secs();
-    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use chrono::{TimeZone, Utc};
     use recorder_core::{ChannelId, RecordingId, RecordingKind};
 
     use super::*;
-
-    /// A source that never produces anything (stands in for a DVR replay).
-    struct Quiet;
-    impl Source for Quiet {
-        fn next(&mut self, timeout: Duration) -> Result<Next, MediaError> {
-            std::thread::sleep(timeout.min(Duration::from_millis(20)));
-            Ok(Next::Pending)
-        }
-        fn can_seek(&self) -> bool {
-            true
-        }
-        fn seek(&mut self, _: Duration) -> Result<(), MediaError> {
-            Ok(())
-        }
-    }
-
-    /// Fails with `err` once, then opens quiet sources after `delay`.
-    fn opener(delay: Duration, fail_first: Option<BackendError>) -> Opener {
-        let fail = std::sync::Mutex::new(fail_first);
-        Arc::new(move |_rec, tx| {
-            if let Some(e) = fail.lock().expect("lock").take() {
-                let _ = tx.send(Err(e));
-                return;
-            }
-            std::thread::spawn(move || {
-                std::thread::sleep(delay);
-                let _ = tx.send(Ok(Opened {
-                    source: Counted::new(Box::new(Quiet)),
-                    seek_supported: true,
-                }));
-            });
-        })
-    }
 
     fn rec(n: u32) -> Recording {
         let start = Utc
@@ -771,31 +482,6 @@ mod tests {
 
     fn clock() -> RecorderClock {
         RecorderClock::from_name("Europe/London").expect("tz")
-    }
-
-    fn pump(v: &mut PlaybackView, ctx: &egui::Context, until: impl Fn(&PlaybackView) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !until(v) {
-            assert!(Instant::now() < deadline, "timed out");
-            v.update(ctx);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn wait_sessions(n: usize) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while open_sessions() != n {
-            assert!(
-                Instant::now() < deadline,
-                "sessions {} != {n}",
-                open_sessions()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn playing(v: &PlaybackView) -> bool {
-        matches!(v.state, State::Playing { .. })
     }
 
     fn click_input(time: f64, clicks: &[f64]) -> egui::RawInput {
@@ -860,85 +546,5 @@ mod tests {
             !v.is_video_fullscreen() && v.restore_window,
             "closing leaves fullscreen"
         );
-    }
-
-    // One test: the session count is global.
-    #[test]
-    fn playback_states_controls_and_single_session() {
-        let ctx = egui::Context::default();
-
-        // Controls per state, with reasons for anything disabled.
-        let mut v = PlaybackView::new(opener(Duration::from_millis(30), None), clock());
-        assert_eq!(v.controls(true).play_pause, None, "nothing selected");
-        v.open(rec(1), "CH1".into());
-        assert_eq!(v.controls(true).seek, Err("Opening…".into()));
-        pump(&mut v, &ctx, playing);
-        let c = v.controls(true);
-        assert_eq!(
-            (c.play_pause, c.stop, c.seek.clone()),
-            (Some("Pause"), true, Ok(()))
-        );
-        assert!(v
-            .controls(false)
-            .seek
-            .expect_err("seek disabled")
-            .contains("does not support seeking"));
-        v.toggle_pause();
-        pump(&mut v, &ctx, |v| {
-            v.controls(true).play_pause == Some("Play")
-        });
-        v.close();
-        assert_eq!(
-            v.controls(true).play_pause,
-            Some("Play"),
-            "stopped: play again"
-        );
-        wait_sessions(0);
-
-        // Rapid switching: superseded opens and sessions are all closed.
-        for n in 0..30 {
-            v.open(rec(n % 50), "CH1".into());
-            v.update(&ctx);
-            if n % 7 == 0 {
-                pump(&mut v, &ctx, playing);
-            }
-        }
-        pump(&mut v, &ctx, playing);
-        assert_eq!(v.recording().map(|r| r.id.0.clone()), Some("r29".into()));
-        std::thread::sleep(Duration::from_millis(100)); // stale opens arrive
-        v.update(&ctx);
-        wait_sessions(1);
-        v.close();
-        wait_sessions(0);
-
-        // Overwritten footage: a specific message, no retry, list untouched.
-        let mut gone = PlaybackView::new(
-            opener(Duration::ZERO, Some(BackendError::RecordingUnavailable)),
-            clock(),
-        );
-        gone.open(rec(2), "CH1".into());
-        pump(&mut gone, &ctx, |v| v.error().is_some());
-        assert!(gone
-            .error()
-            .expect("msg")
-            .contains("no longer on the recorder"));
-        assert!(!gone.controls(true).retry);
-
-        // Network loss: offered retry, which plays again.
-        let mut lost = PlaybackView::new(
-            opener(
-                Duration::ZERO,
-                Some(BackendError::Unreachable("reset".into())),
-            ),
-            clock(),
-        );
-        lost.open(rec(3), "CH1".into());
-        pump(&mut lost, &ctx, |v| v.error().is_some());
-        assert!(lost.controls(true).retry);
-        assert!(lost.error().expect("msg").contains("Retry"));
-        lost.retry();
-        pump(&mut lost, &ctx, playing);
-        lost.close();
-        wait_sessions(0);
     }
 }

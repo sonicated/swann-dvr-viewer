@@ -4174,7 +4174,6 @@ dependencies = [
  "egui_extras",
  "keyring",
  "media",
- "openh264",
  "recorder-core",
  "swann",
  "test-support",
@@ -4182,7 +4181,22 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "viewer-core",
  "winresource",
+]
+
+[[package]]
+name = "viewer-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "media",
+ "openh264",
+ "recorder-core",
+ "swann",
+ "test-support",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -37,3 +37,33 @@ Live View acceptance on Windows:
 
 Eight-stream hardware: eight concurrent streams verified at RTSP and decode level, but four are
 placeholders, so the eight real cameras case remains unvalidated.
+
+## Linux, 2026-12-17: after extracting `viewer-core`
+
+Regression run for the `add-android-app` change (task 1.6): search, playback, downloads, live
+tiles and the demo moved from `apps/viewer` into `crates/viewer-core`. Everything that needs no
+new hardware was rerun against the DVR8-4980 with no behaviour change found.
+
+All opt-in DVR tests, `cargo test --workspace -- --ignored --test-threads=1`:
+
+| Test | Result |
+|---|---|
+| `media` `live_channel_1_plays` | Pass |
+| `swann` `a_recording_replays_and_seeks`, `archive_bounds_cover_…`, `seek_after_a_long_pause_still_works` | Pass |
+| `viewer` `dvr_enlarge_switches_to_main_and_back` | Pass |
+| `viewer` `dvr_playback_opener_survives_switching_and_idle` | Pass: three back-to-back opens over the one shared sign-in, then an open after 30 s idle |
+| `viewer` `dvr_download_writes_mp4_and_original` | Pass: MP4 (40.45 s for a 40 s recording, decodes cleanly) and `.h264` downloaded while a playback replay stays open |
+| `viewer` `os_store_round_trip` (Secret Service) | Pass |
+
+Debug viewer against the DVR (unattended, `SWANN_PASSWORD` and `SWANN_VIEWER_SCREENSHOT`):
+
+| # | Test | Result | Evidence |
+|---|---|---|---|
+| 11 | Four cameras | **Pass** | 2×2 grid, CH1–CH4 LIVE on sub streams, four streams open |
+| 12 | Eight-channel layout | **Partial** (unchanged) | 4×2 with eight streams open; CH5–CH8 are the DVR's black placeholder marked LIVE, as before |
+| 13 | Enlarge | **Pass** (test level) | `dvr_enlarge` above |
+| 14 | Single-camera interruption | **Outstanding** | Needs a camera physically disconnected and reconnected |
+| – | Search and play | **Pass** | Recordings, Yesterday, CH1–CH4: results listed newest first, the first plays (0:02 of 0:40) |
+
+No warnings, errors or passwords in the log of these runs. Demo mode
+(`SWANN_VIEWER_DEMO_SHOTS`) still produces its four screenshots.

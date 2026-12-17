@@ -1,11 +1,11 @@
 ## 1. Extract shared viewer logic (`viewer-core`)
 
-- [ ] 1.1 Create `crates/viewer-core` in the workspace and move `apps/viewer/src/recordings/download.rs` (writer, file naming, `.part` handling) into it with its tests; verify `cargo test --workspace` passes and the desktop download still produces a playable MP4
-- [ ] 1.2 Move the planner-driving part of `recordings/search.rs` into `viewer-core` behind a UI-independent update channel; verify the existing search tests pass and the desktop Recordings tab searches as before
-- [ ] 1.3 Split `recordings/playback.rs` into a UI-independent playback session in `viewer-core` (opener, shared kept-alive sign-in, seek, previous/next, open-session counter) and the egui view; verify the playback tests pass and a desktop download alongside playback still works on one sign-in
-- [ ] 1.4 Move the live tile driver (staggered start, bounded concurrency, `TileMachine` ticks, sub/main switching on enlarge) out of `apps/viewer/src/live` into `viewer-core`; verify the live tests pass and the desktop grid, enlarge and reconnect behave as before
-- [ ] 1.5 Move the demo backend and synthetic encoder from `apps/viewer/src/demo.rs` into `viewer-core` behind a `demo` feature; verify `cargo test -p viewer --features demo demo` passes and `SWANN_VIEWER_DEMO_SHOTS` still produces the four screenshots
-- [ ] 1.6 Run the desktop acceptance checks from `docs/acceptance.md` that do not need new hardware against the DVR; verify no behaviour change and record the run
+- [x] 1.1 Create `crates/viewer-core` in the workspace and move `apps/viewer/src/recordings/download.rs` (writer, file naming, `.part` handling) into it with its tests; verify `cargo test --workspace` passes and the desktop download still produces a playable MP4
+- [x] 1.2 Move the planner-driving part of `recordings/search.rs` into `viewer-core` behind a UI-independent update channel; verify the existing search tests pass and the desktop Recordings tab searches as before
+- [x] 1.3 Split `recordings/playback.rs` into a UI-independent playback session in `viewer-core` (opener, shared kept-alive sign-in, seek, previous/next, open-session counter) and the egui view; verify the playback tests pass and a desktop download alongside playback still works on one sign-in
+- [x] 1.4 Move the live tile driver (staggered start, bounded concurrency, `TileMachine` ticks, sub/main switching on enlarge) out of `apps/viewer/src/live` into `viewer-core`; verify the live tests pass and the desktop grid, enlarge and reconnect behave as before
+- [x] 1.5 Move the demo backend and synthetic encoder from `apps/viewer/src/demo.rs` into `viewer-core` behind a `demo` feature; verify `cargo test -p viewer --features demo demo` passes and `SWANN_VIEWER_DEMO_SHOTS` still produces the four screenshots
+- [x] 1.6 Run the desktop acceptance checks from `docs/acceptance.md` that do not need new hardware against the DVR; verify no behaviour change and record the run
 
 ## 2. Surface rendering in `media`
 

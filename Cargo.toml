@@ -7,6 +7,7 @@ members = [
     "crates/swann",
     "crates/media",
     "crates/test-support",
+    "crates/viewer-core",
     "tools/probe",
     "tools/media-spike",
 ]
@@ -30,6 +31,7 @@ recorder-core = { path = "crates/recorder-core" }
 swann = { path = "crates/swann" }
 media = { path = "crates/media" }
 test-support = { path = "crates/test-support" }
+viewer-core = { path = "crates/viewer-core" }
 
 [workspace.lints.clippy]
 unwrap_used = "warn"

@@ -11,11 +11,10 @@ use recorder_core::connection::failure_message;
 use recorder_core::secrets::{Lookup, PasswordVault, SaveOutcome};
 use recorder_core::time::RecorderClock;
 use recorder_core::{BackendError, Capabilities, ConnectionConfig, Credentials, Profile};
-use swann::backend::{SwannBackend, SwannSession};
+use swann::backend::SwannBackend;
 
-use crate::live::tile::StreamEnv;
-use crate::live::LiveView;
-use crate::recordings::playback::{Counted, Opened, Opener};
+use crate::live::{stream_env, LiveView};
+use crate::recordings::playback::{replay_opener, Opener};
 use crate::recordings::{search, RecordingsView};
 use crate::settings::{self, SettingsForm};
 
@@ -130,11 +129,11 @@ impl App {
             demo::opener(ctx),
             caps.seek,
         );
-        let env = StreamEnv {
-            config: profile.connection.clone(),
-            creds: Credentials::new("demo", ""),
-            repaint: ctx.clone(),
-        };
+        let env = stream_env(
+            profile.connection.clone(),
+            Credentials::new("demo", ""),
+            ctx.clone(),
+        );
         let live = LiveView::new(&profile, &caps, env);
         Self {
             tab: Tab::Live,
@@ -357,14 +356,10 @@ impl App {
                     caps.event_kinds,
                     caps.is_mock,
                     starter,
-                    replay_opener(self.profile.connection.clone(), creds.clone(), ctx.clone()),
+                    repainting_opener(self.profile.connection.clone(), creds.clone(), ctx.clone()),
                     caps.seek,
                 );
-                let env = StreamEnv {
-                    config: self.profile.connection.clone(),
-                    creds,
-                    repaint: ctx.clone(),
-                };
+                let env = stream_env(self.profile.connection.clone(), creds, ctx.clone());
                 Some(Phase::Live(
                     Box::new(LiveView::new(&self.profile, &caps, env)),
                     Box::new(recordings),
@@ -384,59 +379,14 @@ impl App {
     }
 }
 
-/// Opens DVR replays off the UI thread over one shared sign-in: the
-/// recorder refuses a replay on a second sign-in while another replays
-/// (ack 322), so playback never signs in twice. The sign-in is kept alive by
-/// the backend's heartbeat and re-established once if a replay is refused.
-fn replay_opener(config: ConnectionConfig, creds: Credentials, repaint: egui::Context) -> Opener {
-    let backend = Arc::new(SwannBackend::new());
-    let shared: Arc<tokio::sync::Mutex<Option<Arc<SwannSession>>>> = Arc::default();
-    Arc::new(move |rec, tx| {
-        let (config, creds, repaint) = (config.clone(), creds.clone(), repaint.clone());
-        let (backend, shared) = (backend.clone(), shared.clone());
-        let spawned = std::thread::Builder::new()
-            .name("open-replay".into())
-            .spawn(move || {
-                let result = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|e| BackendError::Protocol(format!("runtime: {e}")))
-                    .and_then(|rt| {
-                        rt.block_on(async {
-                            // One sign-in at a time: concurrent opens wait here.
-                            let mut slot = shared.lock().await;
-                            for attempt in 0..2 {
-                                let session = match slot.as_ref() {
-                                    Some(s) if attempt == 0 => s.clone(),
-                                    _ => {
-                                        let s = Arc::new(backend.connect(&config, &creds).await?);
-                                        *slot = Some(s.clone());
-                                        s
-                                    }
-                                };
-                                match backend.replay_source(&session, &rec.id) {
-                                    Ok(source) => {
-                                        return Ok(Opened {
-                                            source: Counted::new(Box::new(source)),
-                                            seek_supported: true,
-                                        })
-                                    }
-                                    Err(e) if attempt == 0 && !e.is_terminal_auth() => {
-                                        tracing::info!("replay refused ({e}); signing in again");
-                                    }
-                                    Err(e) => return Err(e),
-                                }
-                            }
-                            Err(BackendError::Protocol("replay could not be opened".into()))
-                        })
-                    });
-                let _ = tx.send(result);
-                repaint.request_repaint();
-            });
-        if let Err(e) = spawned {
-            tracing::warn!("could not start opening a recording: {e}");
-        }
-    })
+/// [`replay_opener`] (one shared, kept-alive sign-in) that repaints the UI
+/// when a recording has opened.
+fn repainting_opener(
+    config: ConnectionConfig,
+    creds: Credentials,
+    repaint: egui::Context,
+) -> Opener {
+    replay_opener(config, creds, Arc::new(move || repaint.request_repaint()))
 }
 
 /// Sign in to the recorder on a background thread (the UI never blocks).
@@ -621,7 +571,7 @@ mod tests {
     use recorder_core::{ChannelId, RecordingQuery};
 
     use super::*;
-    use crate::recordings::playback::open_sessions;
+    use viewer_core::playback::{open_sessions, Opened};
 
     fn local(key: &str) -> Option<String> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../probe.local.toml");
@@ -683,7 +633,7 @@ mod tests {
                 .items
         });
         assert!(recs.len() >= 3, "need three CH2 recordings");
-        let opener = replay_opener(config, creds, egui::Context::default());
+        let opener = replay_opener(config, creds, Arc::new(|| {}));
 
         // Back to back: each open while the previous replay is still open.
         let mut held = Vec::new();
@@ -746,7 +696,7 @@ mod tests {
                 .expect("a CH2 recording of 20 s or more")
         });
         let length = rec.duration.expect("duration");
-        let opener = replay_opener(config, creds, egui::Context::default());
+        let opener = replay_opener(config, creds, Arc::new(|| {}));
         let dir = std::env::temp_dir().join(format!("viewer-dvr-dl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");
         // A recording keeps playing (its replay stays open) during the downloads.

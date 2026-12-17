@@ -1,0 +1,30 @@
+[package]
+name = "viewer-core"
+version.workspace = true
+edition.workspace = true
+# Follows media (retina needs 1.96).
+rust-version = "1.96"
+license.workspace = true
+publish.workspace = true
+description = "UI-independent viewer logic shared by the desktop and Android apps"
+
+[features]
+# Synthetic cameras and recordings for screenshots and trying the apps
+# without a recorder. Never part of release packages.
+demo = ["dep:test-support", "dep:openh264"]
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+media.workspace = true
+recorder-core.workspace = true
+tokio.workspace = true
+swann.workspace = true
+tracing = "0.1.45"
+test-support = { workspace = true, optional = true }
+openh264 = { version = "0.9", optional = true }
+
+[dev-dependencies]
+test-support.workspace = true
