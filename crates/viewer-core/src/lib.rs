@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub mod demo;
 pub mod download;
 pub mod live;
+pub mod logging;
 pub mod playback;
 pub mod search;
 

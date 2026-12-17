@@ -177,6 +177,7 @@ authenticated addresses), rotate daily and are kept for seven days. Settings are
 | `crates/swann` | Swann DVR client (port-9000 archive protocol); parser fuzz targets in `fuzz/` |
 | `crates/media` | H.264 decoding (OpenH264) and frame hand-off to the UI |
 | `crates/viewer-core` | UI-independent viewer logic shared by the apps: live tiles, search, playback and downloads |
+| `crates/mobile-ffi` | The Android app's Rust core: a UniFFI façade over `viewer-core` for Kotlin |
 | `crates/test-support` | Shared test helpers |
 | `tools/probe` | Read-only diagnostic CLI used for protocol discovery |
 | `tools/media-spike` | Media engine comparison spike (development only, not shipped) |

@@ -16,14 +16,14 @@
 
 ## 3. FFI crate (`mobile-ffi`)
 
-- [ ] 3.1 Create `crates/mobile-ffi` (`cdylib`, UniFFI proc-macros) with `Core::new(config_dir, log_dir, secret_store)`, the Tokio runtime and the `CoreError` enum mapped from `BackendError`; verify host unit tests construct `Core` and every `BackendError` variant maps to a distinct `CoreError`
-- [ ] 3.2 Add the `SecretStore` callback interface wired to `PasswordVault`, and profile load/save at a caller-given path; verify host tests with a fake store cover opt-in save, store failure to session-only, and that no API returns the password
-- [ ] 3.3 Add `test_connection`, `connect` and `disconnect` reporting live, search and replay separately; verify host tests against the mock backend reproduce the recorder-connection scenarios (invalid credentials, insufficient permission, live only)
-- [ ] 3.4 Add `LiveTile` (open, attach/detach surface, close, state listener) on the `viewer-core` live driver; verify host tests with the mock backend see Connecting → Live → Stale and that `close()` and drop both leave zero open handles
-- [ ] 3.5 Add `Search` (listener with `Complete`/`Partial` pages, cancel) and `Playback` (play, pause, seek, position, surface, close); verify host tests cover cancel mid-search, seek, and that opening a second playback closes the first
-- [ ] 3.6 Add `Download` taking a file descriptor, format and listener, with cancel; verify host tests write an MP4 and an `.h264` to a temp file descriptor and that cancel leaves the caller to delete a partial document
-- [ ] 3.7 Add the logging setup (daily rotation, seven days, redaction layer, logcat in debug only); verify a test that logs a connection finds no password or authenticated URL in the file
-- [ ] 3.8 Add the `demo` feature selecting the `viewer-core` demo backend; verify host tests list demo recordings and open demo live tiles without network access
+- [x] 3.1 Create `crates/mobile-ffi` (`cdylib`, UniFFI proc-macros) with `Core::new(config_dir, log_dir, secret_store)`, the Tokio runtime and the `CoreError` enum mapped from `BackendError`; verify host unit tests construct `Core` and every `BackendError` variant maps to a distinct `CoreError`
+- [x] 3.2 Add the `SecretStore` callback interface wired to `PasswordVault`, and profile load/save at a caller-given path; verify host tests with a fake store cover opt-in save, store failure to session-only, and that no API returns the password
+- [x] 3.3 Add `test_connection`, `connect` and `disconnect` reporting live, search and replay separately; verify host tests against the mock backend reproduce the recorder-connection scenarios (invalid credentials, insufficient permission, live only)
+- [x] 3.4 Add `LiveTile` (open, attach/detach surface, close, state listener) on the `viewer-core` live driver; verify host tests with the mock backend see Connecting → Live → Stale and that `close()` and drop both leave zero open handles
+- [x] 3.5 Add `Search` (listener with `Complete`/`Partial` pages, cancel) and `Playback` (play, pause, seek, position, surface, close); verify host tests cover cancel mid-search, seek, and that opening a second playback closes the first
+- [x] 3.6 Add `Download` taking a file descriptor, format and listener, with cancel; verify host tests write an MP4 and an `.h264` to a temp file descriptor and that cancel leaves the caller to delete a partial document
+- [x] 3.7 Add the logging setup (daily rotation, seven days, redaction layer, logcat in debug only); verify a test that logs a connection finds no password or authenticated URL in the file
+- [x] 3.8 Add the `demo` feature selecting the `viewer-core` demo backend; verify host tests list demo recordings and open demo live tiles without network access
 
 ## 4. Android project and build
 

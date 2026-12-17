@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ndk::hardware_buffer_format::HardwareBufferFormat;
+use ndk::media::image_reader::{ImageFormat, ImageReader};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
 use ndk_sys as ffi;
@@ -212,10 +213,38 @@ impl Drop for Codec {
 
 /// The surface the decoder renders into, shared with whoever re-targets it.
 struct Target {
-    window: Mutex<NativeWindow>,
+    /// The app's surface; `None` while detached.
+    window: Mutex<Option<NativeWindow>>,
+    /// Where the codec renders while detached (created when first needed).
+    placeholder: Mutex<Option<Placeholder>>,
     codec: Mutex<Option<Arc<Codec>>>,
     /// Buffer size set for software pictures in the current window.
     geometry: Mutex<Option<(usize, usize)>>,
+}
+
+/// A surface nobody shows: every picture rendered into it is discarded.
+/// Used while the app has no surface, e.g. during a rotation, so the codec
+/// never renders into a destroyed surface and the stream keeps running.
+struct Placeholder(ImageReader);
+
+// SAFETY: the reader is only created, asked for its window and dropped, each
+// under `Target::placeholder`'s lock; its listener runs on the reader's own
+// thread and only touches the reader passed to it.
+unsafe impl Send for Placeholder {}
+
+impl Placeholder {
+    fn new() -> Result<Self, MediaError> {
+        let err =
+            |e: ndk::media_error::MediaError| MediaError::Decoder(format!("placeholder: {e}"));
+        let mut reader = ImageReader::new(16, 16, ImageFormat::YUV_420_888, 3).map_err(err)?;
+        reader
+            .set_image_listener(Box::new(|r| {
+                // Dropping the image returns its buffer to the codec.
+                let _ = r.acquire_next_image();
+            }))
+            .map_err(err)?;
+        Ok(Self(reader))
+    }
 }
 
 /// A stream's output surface; clones share it.
@@ -224,8 +253,17 @@ pub struct SurfaceHandle(Arc<Target>);
 
 impl SurfaceHandle {
     pub fn new(window: NativeWindow) -> Self {
+        let handle = Self::detached();
+        *lock(&handle.0.window) = Some(window);
+        handle
+    }
+
+    /// A surface not shown yet: pictures are discarded until
+    /// [`SurfaceHandle::set_surface`].
+    pub fn detached() -> Self {
         Self(Arc::new(Target {
-            window: Mutex::new(window),
+            window: Mutex::new(None),
+            placeholder: Mutex::new(None),
             codec: Mutex::new(None),
             geometry: Mutex::new(None),
         }))
@@ -234,17 +272,58 @@ impl SurfaceHandle {
     /// Render into `window` from the next picture on, without reopening the
     /// stream (`AMediaCodec_setOutputSurface`, API 23).
     pub fn set_surface(&self, window: NativeWindow) -> Result<(), MediaError> {
-        if let Some(codec) = lock(&self.0.codec).as_ref() {
-            codec.set_surface(&window)?;
+        // Lock order: codec, then window and placeholder (as `configure`).
+        let codec = lock(&self.0.codec);
+        if let Some(c) = codec.as_ref() {
+            c.set_surface(&window)?;
         }
-        *lock(&self.0.window) = window;
+        *lock(&self.0.window) = Some(window);
         *lock(&self.0.geometry) = None;
         Ok(())
     }
 
-    /// Copy a software-decoded picture into the window.
+    /// Stop showing pictures (the surface is going away); the stream keeps
+    /// decoding until a surface is set again.
+    pub fn detach(&self) -> Result<(), MediaError> {
+        let codec = lock(&self.0.codec);
+        if let Some(c) = codec.as_ref() {
+            c.set_surface(&self.placeholder_window()?)?;
+        }
+        *lock(&self.0.window) = None;
+        *lock(&self.0.geometry) = None;
+        Ok(())
+    }
+
+    pub fn is_attached(&self) -> bool {
+        lock(&self.0.window).is_some()
+    }
+
+    fn placeholder_window(&self) -> Result<NativeWindow, MediaError> {
+        let mut p = lock(&self.0.placeholder);
+        let reader = match &mut *p {
+            Some(r) => r,
+            None => p.insert(Placeholder::new()?),
+        };
+        reader
+            .0
+            .window()
+            .map_err(|e| MediaError::Decoder(format!("placeholder: {e}")))
+    }
+
+    /// Where a codec created now should render.
+    fn current_window(&self) -> Result<NativeWindow, MediaError> {
+        match &*lock(&self.0.window) {
+            Some(w) => Ok(w.clone()),
+            None => self.placeholder_window(),
+        }
+    }
+
+    /// Copy a software-decoded picture into the window, if there is one.
     fn draw(&self, p: &Picture) -> Result<(), MediaError> {
-        let window = lock(&self.0.window);
+        let guard = lock(&self.0.window);
+        let Some(window) = guard.as_ref() else {
+            return Ok(()); // detached: nothing to show it in
+        };
         let io = |e: std::io::Error| MediaError::Decoder(format!("surface: {e}"));
         let mut geometry = lock(&self.0.geometry);
         if *geometry != Some((p.width, p.height)) {
@@ -361,11 +440,14 @@ impl MediaCodecDecoder {
         format.set_i32("height", i32::try_from(height).unwrap_or(i32::MAX));
         // Ask for low-latency output where supported (Android 11+); ignored elsewhere.
         format.set_i32("low-latency", 1);
-        let window = lock(&self.target.window);
+        // Hold the slot while creating, so a concurrent re-target either
+        // happens before (and is used here) or after (and reaches the codec).
+        let mut slot = lock(&self.target.codec);
+        let window = SurfaceHandle(self.target.clone()).current_window()?;
         let codec = Arc::new(Codec::open(&format, &window)?);
-        drop(window);
         *lock(&self.target.geometry) = None;
-        *lock(&self.target.codec) = Some(codec.clone());
+        *slot = Some(codec.clone());
+        drop(slot);
         self.codec = Some(codec);
         self.size = Some((width, height));
         tracing::info!("MediaCodec decoding {width}x{height} H.264");
@@ -632,6 +714,42 @@ mod tests {
             s.published,
             first.shown(),
             second.shown()
+        );
+        player.stop();
+    }
+
+    #[test]
+    fn a_detached_surface_keeps_the_stream_running_until_one_is_attached() {
+        let screen = Screen::new(W, H);
+        let surface = SurfaceHandle::detached();
+        let decoder = MediaCodecDecoder::new(surface.clone());
+        let player = play(Box::new(decoder), surface.clone(), 160);
+        // Decoding into the placeholder while no surface is attached.
+        wait_for("pictures while detached", || player.stats().published >= 20);
+        assert_eq!(screen.shown(), 0);
+        surface.set_surface(screen.window()).expect("attach");
+        wait_for("pictures on the attached surface", || screen.shown() >= 10);
+        surface
+            .detach()
+            .expect("detach, as when a rotation destroys it");
+        let shown = screen.shown();
+        let published = player.stats().published;
+        wait_for("more pictures while detached", || {
+            player.stats().published >= published + 10
+        });
+        assert!(
+            screen.shown() <= shown + 2,
+            "nothing more on the old surface"
+        );
+        let again = Screen::new(W, H);
+        surface.set_surface(again.window()).expect("re-attach");
+        wait_for("the end", || player.state() == PlayerState::Ended);
+        wait_for("pictures after re-attaching", || again.shown() >= 5);
+        let s = player.stats();
+        assert_eq!(
+            (s.published, s.decode_errors),
+            (160, 0),
+            "one stream throughout"
         );
         player.stop();
     }

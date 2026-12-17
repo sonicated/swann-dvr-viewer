@@ -8,6 +8,7 @@ members = [
     "crates/media",
     "crates/test-support",
     "crates/viewer-core",
+    "crates/mobile-ffi",
     "tools/probe",
     "tools/media-spike",
 ]

@@ -33,6 +33,7 @@ pub fn stream_env(
         StreamEnv {
             open: Arc::new(crate::demo::live_source),
             wake,
+            player: None,
         }
     }
     #[cfg(not(feature = "demo"))]

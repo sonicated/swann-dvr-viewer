@@ -1,0 +1,48 @@
+[package]
+name = "mobile-ffi"
+version.workspace = true
+edition.workspace = true
+# Follows media (retina needs 1.96).
+rust-version = "1.96"
+license.workspace = true
+publish.workspace = true
+description = "UniFFI façade over the viewer core for the Android app"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "mobile_ffi"
+
+[features]
+# The demo backend instead of a recorder (the app's demo flavour).
+demo = ["viewer-core/demo"]
+# The uniffi-bindgen tool, for generating Kotlin from the built library.
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[lints]
+workspace = true
+
+[dependencies]
+uniffi = "0.33"
+thiserror.workspace = true
+chrono.workspace = true
+recorder-core.workspace = true
+swann.workspace = true
+media.workspace = true
+viewer-core.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "env-filter"] }
+
+# Surfaces from Kotlin, for live tiles and playback.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media", "nativewindow", "api-level-26"] }
+ndk-sys = { version = "0.6", features = ["media", "nativewindow"] }
+jni-sys = "0.3"
+
+[dev-dependencies]
+test-support.workspace = true
+viewer-core = { workspace = true, features = ["demo"] }

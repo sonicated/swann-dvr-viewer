@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use media::{
-    MediaError, Next, OpenH264Decoder, Pacing, Picture, Player, PlayerOptions, PlayerState, Source,
+    FrameNotify, MediaError, Next, OpenH264Decoder, Pacing, Picture, Player, PlayerOptions,
+    PlayerState, Source,
 };
 use recorder_core::backend::RecorderBackend;
 use recorder_core::connection::failure_message;
@@ -63,6 +64,11 @@ pub struct Opened {
 
 /// Opens `recording` off the UI thread and sends the result.
 pub type Opener = Arc<dyn Fn(Recording, Sender<Result<Opened, BackendError>>) + Send + Sync>;
+
+/// Plays an opened recording (paced in real time); `FrameNotify` is called
+/// after each picture.
+pub type PlayerFactory =
+    Arc<dyn Fn(Box<dyn Source>, FrameNotify) -> Result<Player, MediaError> + Send + Sync>;
 
 /// Opens DVR replays off the UI thread over one shared sign-in: the
 /// recorder refuses a replay on a second sign-in while another replays
@@ -142,6 +148,8 @@ pub struct Controls {
 pub struct PlaybackSession {
     opener: Opener,
     wake: Wake,
+    /// `None`: OpenH264 into the player's picture slot ([`Self::update`]).
+    player: Option<PlayerFactory>,
     recording: Option<Recording>,
     state: State,
     generation: u64,
@@ -156,11 +164,18 @@ impl PlaybackSession {
         Self {
             opener,
             wake,
+            player: None,
             recording: None,
             state: State::Idle,
             generation: 0,
             resume_at: Duration::ZERO,
         }
+    }
+
+    /// Play through `player` instead, e.g. into a surface.
+    pub fn with_player(mut self, player: PlayerFactory) -> Self {
+        self.player = Some(player);
+        self
     }
 
     pub fn opener(&self) -> &Opener {
@@ -329,21 +344,21 @@ impl PlaybackSession {
     }
 
     fn play(&mut self, opened: Opened) {
-        let decoder = match OpenH264Decoder::new() {
-            Ok(d) => d,
-            Err(e) => {
-                self.state = State::Failed(e.into());
-                return;
-            }
+        let source: Box<dyn Source> = Box::new(opened.source);
+        let player = match &self.player {
+            Some(play) => play(source, self.wake.clone()),
+            None => OpenH264Decoder::new().and_then(|decoder| {
+                Player::open(
+                    source,
+                    Box::new(decoder),
+                    PlayerOptions {
+                        pacing: Pacing::Realtime,
+                        on_frame: Some(self.wake.clone()),
+                    },
+                )
+            }),
         };
-        match Player::open(
-            Box::new(opened.source),
-            Box::new(decoder),
-            PlayerOptions {
-                pacing: Pacing::Realtime,
-                on_frame: Some(self.wake.clone()),
-            },
-        ) {
+        match player {
             Ok(player) => {
                 if self.resume_at > Duration::ZERO && opened.seek_supported {
                     let _ = player.seek(self.resume_at);
@@ -358,6 +373,15 @@ impl PlaybackSession {
     }
 
     pub fn toggle_pause(&mut self) {
+        match self.player_state() {
+            Some(PlayerState::Paused | PlayerState::Ended) | None => self.resume(),
+            Some(_) => self.pause(),
+        }
+    }
+
+    /// Play: continue when paused, from the start when ended, or open the
+    /// selected recording again when stopped.
+    pub fn resume(&mut self) {
         match &self.state {
             State::Playing { player, .. } => match player.state() {
                 PlayerState::Paused => player.play(),
@@ -365,10 +389,24 @@ impl PlaybackSession {
                     let _ = player.seek(Duration::ZERO);
                     player.play();
                 }
-                _ => player.pause(),
+                _ => {}
             },
             State::Idle if self.recording.is_some() => self.start(),
             _ => {}
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if let State::Playing { player, .. } = &self.state {
+            player.pause();
+        }
+    }
+
+    /// The player's state while a recording is open.
+    pub fn player_state(&self) -> Option<PlayerState> {
+        match &self.state {
+            State::Playing { player, .. } => Some(player.state()),
+            _ => None,
         }
     }
 

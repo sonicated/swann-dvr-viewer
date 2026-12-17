@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use media::rtsp::{RtspOptions, RtspSource};
 use media::{
-    MediaError, OpenH264Decoder, Pacing, Picture, Player, PlayerOptions, PlayerState, Source,
+    FrameNotify, MediaError, OpenH264Decoder, Pacing, Picture, Player, PlayerOptions, PlayerState,
+    Source,
 };
 use recorder_core::connection::failure_message;
 use recorder_core::live::{TileAction, TileMachine, TilePolicy, TileState};
@@ -35,12 +36,33 @@ pub fn open_streams() -> usize {
 pub type StreamOpener =
     Arc<dyn Fn(ChannelId, StreamQuality) -> Result<Box<dyn Source>, MediaError> + Send + Sync>;
 
+/// Plays a camera's opened stream; `FrameNotify` is called after each
+/// picture.
+pub type PlayerFactory = Arc<
+    dyn Fn(ChannelId, Box<dyn Source>, FrameNotify) -> Result<Player, MediaError> + Send + Sync,
+>;
+
 /// What a tile needs to open its stream.
 #[derive(Clone)]
 pub struct StreamEnv {
     pub open: StreamOpener,
     /// Called after each new picture.
     pub wake: Wake,
+    /// How to play a stream; `None` decodes with OpenH264 into the player's
+    /// picture slot, for a UI that takes pictures.
+    pub player: Option<PlayerFactory>,
+}
+
+/// Decode with OpenH264 and keep the newest picture for the UI.
+fn picture_player(src: Box<dyn Source>, wake: FrameNotify) -> Result<Player, MediaError> {
+    Player::open(
+        src,
+        Box::new(OpenH264Decoder::new()?),
+        PlayerOptions {
+            pacing: Pacing::Live,
+            on_frame: Some(wake),
+        },
+    )
 }
 
 impl StreamEnv {
@@ -56,6 +78,7 @@ impl StreamEnv {
                 )?))
             }),
             wake,
+            player: None,
         }
     }
 }
@@ -95,6 +118,8 @@ pub struct LiveTile {
     pub quality: StreamQuality,
     machine: TileMachine,
     player: Option<Player>,
+    /// Pictures the current player had published at the last update.
+    published: u64,
     /// Counts stops, so a UI can drop the picture it kept for this tile.
     stops: u64,
 }
@@ -107,6 +132,7 @@ impl LiveTile {
             quality,
             machine: TileMachine::new(TilePolicy::default()),
             player: None,
+            published: 0,
             stops: 0,
         }
     }
@@ -154,12 +180,15 @@ impl LiveTile {
         self.stops += 1;
     }
 
-    /// Take the newest picture and advance the state machine.
+    /// Take the newest picture (if the player keeps pictures) and advance
+    /// the state machine.
     pub fn update(&mut self, env: &StreamEnv, now: Instant) -> Option<Picture> {
         let mut picture = None;
         if let Some(player) = &self.player {
             picture = player.take_picture();
-            if picture.is_some() {
+            let published = player.stats().published;
+            if published > self.published {
+                self.published = published;
                 self.machine.frame(now);
             }
             let failure = match player.state() {
@@ -183,19 +212,15 @@ impl LiveTile {
         match action {
             Some(TileAction::Open) => {
                 self.close_player();
-                let opened = (env.open)(self.channel, self.quality).and_then(|src| {
-                    Player::open(
-                        src,
-                        Box::new(OpenH264Decoder::new()?),
-                        PlayerOptions {
-                            pacing: Pacing::Live,
-                            on_frame: Some(env.wake.clone()),
-                        },
-                    )
+                let channel = self.channel;
+                let opened = (env.open)(channel, self.quality).and_then(|src| match &env.player {
+                    Some(play) => play(channel, src, env.wake.clone()),
+                    None => picture_player(src, env.wake.clone()),
                 });
                 match opened {
                     Ok(p) => {
                         OPEN_STREAMS.fetch_add(1, Ordering::SeqCst);
+                        self.published = 0;
                         self.player = Some(p);
                     }
                     Err(e) => {

@@ -23,6 +23,8 @@ recorder-core.workspace = true
 tokio.workspace = true
 swann.workspace = true
 tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "env-filter"] }
 test-support = { workspace = true, optional = true }
 openh264 = { version = "0.9", optional = true }
 

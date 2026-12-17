@@ -119,6 +119,12 @@ fn archive() -> Vec<Recording> {
     out
 }
 
+/// The demo recorder: the eight cameras and the made-up archive. Report
+/// [`capabilities`] rather than its own (which are marked as a mock).
+pub fn backend() -> MockBackend {
+    MockBackend::new(channels(), archive())
+}
+
 /// Searches the made-up archive.
 pub fn starter(wake: Wake) -> Starter {
     let (chs, recs) = (channels(), archive());

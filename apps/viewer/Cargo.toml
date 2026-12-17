@@ -32,8 +32,6 @@ eframe = "0.33"
 egui_extras = { version = "0.33", default-features = false, features = ["datepicker"] }
 chrono.workspace = true
 tracing = "0.1.45"
-tracing-appender = "0.2.6"
-tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "env-filter"] }
 
 # Native credential stores only: without a platform feature keyring falls back
 # to an in-memory mock, which would silently lose "saved" passwords.
