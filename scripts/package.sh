@@ -53,6 +53,8 @@ case "$target" in
     ;;
   *)
     cp packaging/linux/swann-dvr-viewer.desktop "$stage/"
+    cp assets/icon.svg "$stage/swann-dvr-viewer.svg"
+    cp assets/icon-256.png "$stage/swann-dvr-viewer.png"
     archive="dist/${name}.tar.gz"
     tar -C dist -czf "$archive" "$name"
     ;;

@@ -2,8 +2,13 @@
 Type=Application
 Name=Swann DVR Viewer
 Comment=Live view and recordings from a Swann DVR on the local network
-# Edit Exec to where you unpacked the archive, then copy this file to
-# ~/.local/share/applications/
+# To add the viewer to the application menu:
+#   1. Edit Exec to the full path of swann-dvr-viewer where you unpacked it.
+#   2. Copy this file to ~/.local/share/applications/
+#   3. Copy swann-dvr-viewer.svg to ~/.local/share/icons/hicolor/scalable/apps/
+#      (or swann-dvr-viewer.png to ~/.local/share/icons/hicolor/256x256/apps/)
 Exec=swann-dvr-viewer
+Icon=swann-dvr-viewer
+StartupWMClass=swann-dvr-viewer
 Terminal=false
 Categories=AudioVideo;Video;Viewer;

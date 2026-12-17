@@ -15,6 +15,12 @@ use eframe::egui;
 use recorder_core::secrets::PasswordVault;
 use recorder_core::Profile;
 
+/// The window and taskbar icon.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png"))
+        .unwrap_or_default()
+}
+
 fn main() -> eframe::Result<()> {
     logging::init();
     tracing::info!("swann-dvr-viewer {}", env!("CARGO_PKG_VERSION"));
@@ -45,6 +51,9 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1280.0, 800.0])
+                .with_icon(icon())
+                // Matches the .desktop file, so Linux desktops show its icon.
+                .with_app_id("swann-dvr-viewer")
                 .with_min_inner_size([480.0, 320.0]),
             ..Default::default()
         },
@@ -66,4 +75,14 @@ fn main() -> eframe::Result<()> {
             )))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn window_icon_decodes() {
+        let icon = super::icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }

@@ -1,4 +1,6 @@
-# Swann DVR Viewer
+<p align="center"><img src="assets/icon.svg" width="112" alt="Swann DVR Viewer icon"></p>
+
+<h1 align="center">Swann DVR Viewer</h1>
 
 A lightweight native desktop viewer for the Swann DVR8-4980 on Windows and Linux: live video
 and the recordings on the DVR's own disk, with no vendor client, cloud login or recording
@@ -66,7 +68,8 @@ code-signed yet, so SmartScreen may ask for confirmation ("More info" → "Run a
 
 Each package contains the executable, this README, the licences (`LICENSE-MIT`,
 `LICENSE-APACHE`), `THIRD-PARTY-LICENSES.html` and `NOTICE.md` (patent and trademark notes).
-On Linux it also contains a `.desktop` file for the application menu.
+On Linux it also contains a `.desktop` file and the icon (`swann-dvr-viewer.svg` and `.png`)
+for the application menu; the comments in the `.desktop` file say where to copy them.
 
 ### Linux requirements
 
@@ -179,6 +182,7 @@ authenticated addresses), rotate daily and are kept for seven days. Settings are
 | `docs/protocol` | Documented DVR protocols (live RTSP, archive search and replay) |
 | `docs/media` | Media engine spike results and decision |
 | `docs/packaging` | Notices shipped in the packages |
+| `assets` | Application icon: `icon.svg` (source), PNGs and the Windows `icon.ico` |
 | `packaging` | Platform files for the packages (Linux `.desktop`) |
 | `scripts` | Packaging, pre-commit and sensitive-file checks |
 | `openspec` | Main specs (`openspec/specs`) and the archived change with its design and task list |

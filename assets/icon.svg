@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="CCTV viewer">
+  <rect width="128" height="128" rx="28" fill="#7DD3FC"/>
+  <path d="M33 95h17l13-19" fill="none" stroke="#E5E7EB" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 85v20" stroke="#E5E7EB" stroke-width="7" stroke-linecap="round"/>
+  <rect x="23" y="31" width="69" height="46" rx="8" fill="#E5E7EB"/>
+  <path d="M89 43l15-6v34l-15-6z" fill="#E5E7EB" stroke="#E5E7EB" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M49 41l20 13-20 13z" fill="#7DD3FC" stroke="#7DD3FC" stroke-width="2" stroke-linejoin="round"/>
+</svg>
