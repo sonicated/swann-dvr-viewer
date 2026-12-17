@@ -492,7 +492,7 @@ mod tests {
                 .expect("recordings");
             let q = RecordingQuery {
                 channels: vec![ChannelId::new(2).expect("ch2")],
-                start: bounds.end - chrono::Duration::days(1),
+                start: bounds.end - chrono::Duration::days(7),
                 end: bounds.end,
                 kind: None,
             };
@@ -552,7 +552,7 @@ mod tests {
                 .expect("recordings");
             let q = RecordingQuery {
                 channels: vec![ChannelId::new(2).expect("ch2")],
-                start: bounds.end - chrono::Duration::days(1),
+                start: bounds.end - chrono::Duration::days(7),
                 end: bounds.end,
                 kind: None,
             };

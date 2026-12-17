@@ -37,11 +37,12 @@
 - [x] 6.1 Implement the live RTSP source with credentials kept out of URLs and timeouts (5/15 s); verify a live tile shows channel 1 from the DVR
 - [x] 6.2 Implement the per-tile state machine, stale-frame detection and bounded backoff with terminal auth errors; verify unit tests for transitions and retry limits
 - [x] 6.3 Implement grid layouts (1×1, 2×2, 3×3, 4×2), empty tiles, names/state labels and LIVE indicator; verify layout tests for 1–8 tiles
-- [ ] 6.4 Implement enlarge, Escape, fullscreen and main/sub switching limited to verified variants; verify on Windows and Linux that superseded sessions are closed
-  - Implemented; Linux verified on the DVR 2026-12-16 (`cargo test -p viewer -- --ignored dvr_enlarge`: 4 sub → 1 main → 4 sub, superseded sessions closed). **Windows verification outstanding.**
+- [x] 6.4 Implement enlarge, Escape, fullscreen and main/sub switching limited to verified variants; verify on Windows and Linux that superseded sessions are closed
+  - Implemented; Linux verified on the DVR 2026-12-16 (`cargo test -p viewer -- --ignored dvr_enlarge`: 4 sub → 1 main → 4 sub, superseded sessions closed). Windows verified on the DVR 2026-12-17 with the same test. It first failed there: egui asserted on a 2560×1944 texture against the headless 2048 limit. Fixed by downscaling pictures that exceed the GPU's `max_texture_side` (`apps/viewer/src/texture.rs`, live and playback); the test now sets a real GPU limit.
 - [x] 6.5 Implement staggered stream start, closure of hidden streams on layout/tab change and default muting with single-channel audio; verify no leaked sessions after 100 tab/layout toggles
 - [ ] 6.6 Verify device acceptance tests 11–14 (four cameras, eight-channel layout, enlarge, single-camera interruption), marking eight-stream hardware validation outstanding if unavailable
   - Linux 2026-12-16 (`docs/acceptance.md`): 11 and 13 pass; 12 partial (empty channels show the DVR placeholder as LIVE, as in the official VMS; camera presence not reported); 14 and Windows outstanding; eight real cameras unavailable.
+  - Windows 2026-12-17: 11 passes (owner confirmed four live cameras in the release viewer); 13 passes at test level (`dvr_enlarge`); 12 not run; 14 outstanding.
 
 ## 7. Recording search
 

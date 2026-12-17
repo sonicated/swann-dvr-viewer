@@ -3,6 +3,7 @@ mod live;
 mod logging;
 mod recordings;
 mod secrets;
+mod texture;
 
 use eframe::egui;
 use recorder_core::secrets::PasswordVault;

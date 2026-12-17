@@ -622,6 +622,15 @@ mod tests {
             config.host = h;
         }
         let ctx = egui::Context::default();
+        // A real GPU's limit; the headless default (2048) would downscale the
+        // main stream, which this test checks arrives at full size.
+        let _ = ctx.run(
+            egui::RawInput {
+                max_texture_side: Some(8192),
+                ..Default::default()
+            },
+            |_| {},
+        );
         let env = StreamEnv {
             config,
             creds: Credentials::new(local("user").unwrap_or_else(|| "admin".into()), password),

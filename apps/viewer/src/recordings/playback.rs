@@ -267,14 +267,14 @@ impl PlaybackView {
         }
         if let State::Playing { player, .. } = &self.state {
             if let Some(p) = player.take_picture() {
-                let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
-                match &mut self.texture {
-                    Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                    None => {
-                        self.texture =
-                            Some(ctx.load_texture("playback", image, egui::TextureOptions::LINEAR))
-                    }
-                }
+                crate::texture::upload(
+                    ctx,
+                    &mut self.texture,
+                    "playback",
+                    p.width,
+                    p.height,
+                    &p.rgba,
+                );
             }
             if let Some(pos) = player.position() {
                 self.resume_at = pos;

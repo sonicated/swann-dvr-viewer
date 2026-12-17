@@ -120,15 +120,8 @@ impl LiveTile {
     pub fn update(&mut self, ctx: &egui::Context, env: &StreamEnv, now: Instant) {
         if let Some(player) = &self.player {
             if let Some(p) = player.take_picture() {
-                let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
-                match &mut self.texture {
-                    Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                    None => {
-                        let name = format!("live-{}", self.channel.get());
-                        self.texture =
-                            Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
-                    }
-                }
+                let name = format!("live-{}", self.channel.get());
+                crate::texture::upload(ctx, &mut self.texture, name, p.width, p.height, &p.rgba);
                 self.machine.frame(now);
             }
             let failure = match player.state() {
