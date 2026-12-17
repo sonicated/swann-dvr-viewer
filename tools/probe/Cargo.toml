@@ -11,8 +11,7 @@ description = "Read-only diagnostic CLI for protocol discovery (development only
 recorder-core.workspace = true
 swann.workspace = true
 chrono.workspace = true
-md-5 = "0.10"
-base64 = "0.22"
+tokio.workspace = true
 rpassword = "7"
 
 [lints]

@@ -238,3 +238,58 @@ The mechanism is **identified**: authenticated archive search (calendar and per-
 time-based replay with seek by reopen, and record download all exist over port 9000, with
 H.264 inside RSFm frames. Tasks 3.5 and 3.6 reproduced and validated it from Rust; the M0 archive
 exit criterion is met for firmware 8.1.0-20211216.
+
+## Test Connection (task 5.4), 2026-12-16
+
+`tools/probe connect` runs the viewer's Test Connection checks (`recorder_core::connection`)
+through the real backend (`swann::backend::SwannBackend`), read-only, against the same recorder:
+
+| Case | Result |
+|---|---|
+| Correct credentials | Signed in; firmware `8.1.0-20211216` read from the login reply and matched to the verified list. Live (RTSP DESCRIBE on CH1 sub, Digest auth), search (last 24 h on CH1) and replay (first frame of a found record) each **available**, checked separately. 1.1 s; no handles left open |
+| Wrong password | Login ack → `InvalidCredentials`, no automatic retry. A correct login straight afterwards still worked (no lockout after one attempt) |
+| Closed port (`--port 9`) | `Unreachable` (connection refused), 0.1 s |
+| No such host on the LAN | `Unreachable` (no route to host), 3 s, within the 5 s connect timeout |
+
+Not reproducible on this recorder and covered by unit and mock tests instead: permission errors
+(IP/MAC filter, disabled account, RTSP 403), unsupported login protocol and unverified firmware
+(search and replay then reported unavailable with the reason).
+
+## Archive bounds (task 7.6), 2026-12-16
+
+`SwannBackend::get_archive_bounds` walks the calendar (111/102) back one month per request, as
+verified above, starting a couple of days past the PC's date (the DVR clock ran about an hour
+ahead of the PC on 2026-12-16), and stops after three empty months once footage is found (at most
+60 months). Bounds are the first day with recordings, from local midnight, to the end of the last
+such day. `cargo test -p swann --test dvr_archive -- --ignored` on the test recorder: bounds
+14–16 Dec 2026 (recorder days), found in under 0.1 s; a search of the week before the first day
+returned nothing, the first and last days returned 100 and 167 records. "All retained footage"
+searches from the first day to whichever is later, the last day or the PC's current time.
+
+## Session keepalive and replay sessions, 2026-12-16
+
+Found when a seek during playback failed with "ack 1 for message type 121". Read-only experiments
+against the test recorder (firmware 8.1.0-20211216):
+
+| Case | Result |
+|---|---|
+| Replay from start, 24 s, 33 s and at the end of a 34 s record | All OK |
+| Second replay on the **same** sign-in while the first is open | OK |
+| Replay on a sign-in idle (no heartbeat) for 5 s | OK |
+| Replay on a sign-in idle for 20, 40 or 70 s | **Refused, ack 1** |
+| Heartbeat (32) every 5 s for 45 s, then replay | OK; each heartbeat answered (ack 0) in 4–34 ms |
+| Replay on a **second** sign-in while another sign-in is replaying | **Refused, ack 322** |
+| The same, after the first sign-in's replay has closed | OK |
+
+Consequences, implemented:
+
+- A sign-in expires somewhere between 5 and 20 s without a heartbeat, and media requests on it are
+  then refused with ack 1. `SwannBackend::connect` starts a keepalive thread that sends a
+  heartbeat every 5 s (`Session::keepalive`, which reads the reply) for as long as anything still
+  holds the session, including a playing `ReplaySource`.
+- Only one sign-in can replay at a time. The viewer opens every replay over one shared sign-in,
+  re-established once if a replay is refused. Ack 322 is reported as "the recorder is already
+  playing back for another sign-in", which can also be another client such as the Swann app.
+- Hardware regression tests: `cargo test -p swann --test dvr_archive -- --ignored`
+  (`seek_after_a_long_pause_still_works`) and `cargo test -p viewer -- --ignored
+  dvr_playback_opener`.

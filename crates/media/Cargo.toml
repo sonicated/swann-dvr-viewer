@@ -2,8 +2,8 @@
 name = "media"
 version.workspace = true
 edition.workspace = true
-# openh264 0.9 needs 1.85.
-rust-version = "1.85"
+# retina 0.4.22 needs 1.96 (openh264 0.9 needs 1.85).
+rust-version = "1.96"
 license.workspace = true
 publish.workspace = true
 description = "In-process H.264 playback (OpenH264) with frame hand-off to the UI"
@@ -11,6 +11,16 @@ description = "In-process H.264 playback (OpenH264) with frame hand-off to the U
 [dependencies]
 openh264 = "0.9"
 thiserror.workspace = true
+recorder-core.workspace = true
+retina = "0.4"
+tokio = { version = "1", features = ["rt", "time", "net"] }
+futures = "0.3"
+url = "2"
+mp4 = "0.14"
+bytes = "1"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+eframe = "0.33"

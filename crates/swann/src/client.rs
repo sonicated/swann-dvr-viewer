@@ -167,6 +167,21 @@ impl Session {
         write_request(&mut self.control, types::HEARTBEAT, 0, seq, &[])
     }
 
+    /// Heartbeat and wait for its reply. The recorder drops a sign-in that
+    /// sends none for somewhere between 5 and 20 seconds (later media
+    /// requests are refused with ack 1), so call this every few seconds.
+    pub fn keepalive(&mut self) -> Result<()> {
+        let m = self.request_any_ack(types::HEARTBEAT, 0, &[])?;
+        match m.header.ack {
+            0 => Ok(()),
+            ack => Err(Error::Ack {
+                msg_type: types::HEARTBEAT,
+                ack,
+                meaning: "heartbeat rejected",
+            }),
+        }
+    }
+
     /// Days with recordings. An empty result comes back as ack 1, which is
     /// returned here as an empty list (archive.md, "Empty results").
     pub fn calendar(
@@ -280,6 +295,18 @@ impl Session {
         max_frames: u64,
         mut on_frame: impl FnMut(&Frame) -> Result<()>,
     ) -> Result<MediaStats> {
+        let r = self.open_replay(channel_index, start, end)?;
+        pump(r, u64::MAX, Some(max_frames), &mut on_frame)
+    }
+
+    /// Open a replay of a channel from `start` to `end` on its own
+    /// connection; frames are read from the returned reader.
+    pub fn open_replay(
+        &self,
+        channel_index: u32,
+        start: DvrTime,
+        end: DvrTime,
+    ) -> Result<FrameReader<TcpStream>> {
         let mut r = self.open_media(
             types::REPLAY,
             &msg::replay_payload(self.session_key, channel_index, start, end),
@@ -293,7 +320,7 @@ impl Session {
             seq,
             &[],
         )?;
-        pump(r, u64::MAX, Some(max_frames), &mut on_frame)
+        Ok(r)
     }
 
     pub fn close(mut self) {

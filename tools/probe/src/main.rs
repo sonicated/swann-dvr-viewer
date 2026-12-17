@@ -5,14 +5,16 @@
 //! printed; RTSP URLs are built without credentials.
 
 mod archive;
+mod connect;
 mod investigate;
-mod rtsp;
+mod save;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use recorder_core::{ChannelId, ConnectionConfig, StreamQuality};
+use swann::rtsp;
 
 struct Args {
     host: String,
@@ -30,6 +32,9 @@ pub(crate) fn usage() -> ! {
          \x20      probe archive [--host H] [--port 9000] [--user admin] [--channel 1]\n\
          \x20                 [--date YYYY-MM-DD] [--download N] [--replay N]\n\
          \x20      probe investigate [--host H] [--port 9000] [--month YYYY-MM]\n\
+         \x20      probe connect [--host H] [--port 9000] [--rtsp-port 554] [--user admin]\n\
+         \x20                 [--channels 1-4]   # the viewer's Test Connection checks\n\
+         \x20      probe save --channel 2 --from \"YYYY-MM-DD HH:MM:SS\" --to \"...\" --out file.h264\n\
          password: SWANN_PASSWORD env var, otherwise prompted (not echoed)"
     );
     std::process::exit(2)
@@ -321,6 +326,8 @@ fn main() {
         Some("live") => live_main(),
         Some("archive") => archive::main(),
         Some("investigate") => investigate::main(),
+        Some("connect") => connect::main(),
+        Some("save") => save::main(),
         _ => usage(),
     }
 }

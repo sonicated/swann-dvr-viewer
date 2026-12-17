@@ -178,6 +178,10 @@ pub struct Capabilities {
     pub seek: bool,
     pub archive_bounds: bool,
     pub event_kinds: bool,
+    /// Live stream variants verified on this recorder and firmware; the UI
+    /// selects quality automatically only among these (live-view spec).
+    #[serde(default)]
+    pub verified_live_streams: Vec<StreamQuality>,
     /// True for the synthetic backend; the UI must show a persistent marker.
     pub is_mock: bool,
     /// Human-readable reasons for any `false` capability.
@@ -185,17 +189,20 @@ pub struct Capabilities {
 }
 
 /// Credentials with a redacting `Debug` so they cannot leak via logging.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub username: String,
     password: String,
 }
 
 impl Credentials {
+    /// The password is registered for log redaction ([`crate::redact`]).
     pub fn new(username: impl Into<String>, password: impl Into<String>) -> Self {
+        let password = password.into();
+        crate::redact::register_secret(&password);
         Self {
             username: username.into(),
-            password: password.into(),
+            password,
         }
     }
     pub fn expose_password(&self) -> &str {

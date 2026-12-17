@@ -1,4 +1,6 @@
-//! Minimal read-only RTSP client for probing (OPTIONS/DESCRIBE/SETUP/PLAY/TEARDOWN).
+//! Minimal read-only RTSP client (OPTIONS/DESCRIBE/SETUP/PLAY/TEARDOWN), used by
+//! the probe and the Test Connection live check. Never sends RECORD, ANNOUNCE or
+//! SET_PARAMETER (docs/protocol/live.md).
 //! All server data is untrusted: header and body sizes are capped.
 
 use std::collections::HashMap;
@@ -11,7 +13,7 @@ use md5::{Digest, Md5};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const USER_AGENT: &str = "swann-dvr-viewer-probe/0.1";
+const USER_AGENT: &str = "swann-dvr-viewer/0.1";
 
 #[derive(Debug)]
 pub struct Response {

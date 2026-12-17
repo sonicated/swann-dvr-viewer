@@ -12,11 +12,15 @@ The system SHALL play the selected recording from its beginning in the applicati
 - **THEN** footage matching that camera and time in the official VMS is shown
 
 ### Requirement: Transport controls
-The system SHALL provide play, pause, resume, stop, progress, elapsed/duration display and fullscreen, and seek where verified. Unsupported controls SHALL be disabled with a stated reason.
+The system SHALL provide play, pause, resume, stop, progress, elapsed/duration display and fullscreen, and seek where verified. Unsupported controls SHALL be disabled with a stated reason. Fullscreen SHALL show only the video, filling the screen with no other UI; double-clicking the video SHALL enter and leave it, and Escape SHALL also leave it.
 
 #### Scenario: Seek unsupported
 - **WHEN** the verified backend does not support seeking
 - **THEN** the scrubber is disabled and indicates why
+
+#### Scenario: Fullscreen playback
+- **WHEN** the user double-clicks a playing recording
+- **THEN** the video fills the screen with no other UI, and double-clicking again returns to the normal view
 
 ### Requirement: Single session lifecycle
 The system SHALL keep one historical playback session by default, stop the previous session when another recording is selected, support previous/next navigation without losing list position, and stop live sessions on entering playback by default while preserving UI state.
@@ -39,9 +43,17 @@ The system SHALL report overwritten or unavailable recordings without crashing o
 - **WHEN** the user plays a recording the DVR no longer holds
 - **THEN** a specific unavailable message is shown and the list stays usable
 
-### Requirement: Explicit export (optional)
-Where export is implemented, it SHALL be a separate user action writing to a user-chosen location in a standard or clearly labelled format, leaving the DVR recording untouched.
+### Requirement: Download recordings
+The system SHALL let the user download the selected recording as a separate action, saving it to a user-chosen folder under an automatic file name built from the camera name and the recorder-local start time. File names SHALL be safe on Windows and Linux, and an existing file SHALL never be overwritten. The default format SHALL be MP4 (H.264 with correct timing); the user MAY instead save the original H.264 stream unchanged (`.h264`). Neither format SHALL re-encode the video. Downloads SHALL show progress, be cancellable, use bounded memory, and leave no partial file after cancellation or failure, including a full disk. Downloading SHALL leave the DVR recording untouched.
 
-#### Scenario: Export opens externally
-- **WHEN** a recording is exported
-- **THEN** the file opens in VLC with correct timing and channel
+#### Scenario: Downloaded file plays elsewhere
+- **WHEN** a recording is downloaded as MP4
+- **THEN** the file opens in VLC with the correct duration and timing, showing the same footage as in-app playback
+
+#### Scenario: Cancelled download
+- **WHEN** the user cancels a download
+- **THEN** no partial file remains in the chosen folder
+
+#### Scenario: Name already taken
+- **WHEN** a file with the automatic name already exists
+- **THEN** the new file gets a distinct name and the existing file is unchanged

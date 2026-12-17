@@ -11,7 +11,7 @@ Greenfield repository; no existing code or specs. Live RTSP is confirmed on `rts
 
 **Non-Goals:**
 - Committing to a wire protocol before M0 evidence exists.
-- Multi-recorder support, remote/internet access, export polish (M4).
+- Multi-recorder support, remote/internet access.
 
 ## Decisions
 
@@ -25,6 +25,7 @@ Greenfield repository; no existing code or specs. Live RTSP is confirmed on `rts
 8. **Playback source abstraction**: `PlaybackSource` is either a replay stream or a bounded byte stream / temp file. The temp-file path uses a protected per-user directory, size cap, progress and cancel, deletion on close, and startup sweep. Which variant applies is decided by M0.
 9. **Protocol discovery workflow** follows the ordered steps in the protocol-discovery spec. Captures are kept outside the repo (git-ignored directory and pre-commit check), only sanitized synthetic fixtures are committed, and findings land in `docs/protocol` with a firmware matrix. Parsers use checked arithmetic, length caps and fuzz/truncation tests because all DVR data is untrusted. Reuse of pyswann code is gated on a licence review.
 10. **Distribution**: portable ZIP/tar.gz built in CI matrix (Windows, Linux) with fmt, clippy and tests; media libraries bundled beside the executable with licence notices.
+11. **Download**: reads the recording by replay (121) over the shared, kept-alive playback sign-in, because the recorder lets only one sign-in replay at a time; replay of a recorded range arrives at LAN speed (a 50 s event in under 2 s). The record download (131), verified in task 3.5, returned empty files on 2026-12-17 and is not used until that is understood. MP4 is a remux of the H.264 access units with timestamps from the RSFm frame headers, without re-encoding; the original-stream option writes the Annex-B H.264 unchanged. Output goes to `<name>.part` in the chosen folder, renamed when complete and deleted on cancel, failure or a full disk. File names come from the camera name and recorder-local start time, made safe for Windows and Linux, with a numeric suffix instead of overwriting.
 
 ## Risks / Trade-offs
 
@@ -44,3 +45,4 @@ Not applicable (new application). Rollback is not deploying releases; the applic
 - Exact firmware version and archive transport (resolved by M0; shapes only the `swann` crate, not the specs).
 - Whether event metadata, seek and archive bounds are exposed (the specs already require honest degradation).
 - Windows code-signing certificate availability.
+- Why the record download (131) now returns no frames (it worked in task 3.5). Downloads alongside playback were verified on 2026-12-17 (two replays on one sign-in).

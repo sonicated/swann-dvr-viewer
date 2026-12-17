@@ -21,12 +21,19 @@ pub const MOCK_LABEL: &str = "MOCK (synthetic data)";
 pub struct Faults {
     /// Returned (once) by the next `search_recordings` call.
     pub fail_next_search: Option<BackendError>,
+    /// Returned by successive `search_recordings` calls, one each, after
+    /// `fail_next_search`.
+    pub search_failures: std::collections::VecDeque<BackendError>,
     /// Returned by `connect`.
     pub connect_error: Option<BackendError>,
     /// When set, `search_recordings` echoes the incoming cursor back.
     pub repeat_cursor: bool,
     /// Recordings that report as overwritten/unavailable when opened.
     pub unavailable: HashSet<RecordingId>,
+    /// Replaces the capabilities reported (still marked as mock).
+    pub capabilities: Option<Capabilities>,
+    /// Returned by `open_live_stream`.
+    pub live_error: Option<BackendError>,
 }
 
 pub struct MockBackend {
@@ -37,6 +44,7 @@ pub struct MockBackend {
     pub faults: Mutex<Faults>,
     next_handle: AtomicU64,
     open_sessions: Mutex<HashSet<SessionHandle>>,
+    search_calls: AtomicU64,
 }
 
 pub struct MockSession;
@@ -63,6 +71,7 @@ impl MockBackend {
             faults: Mutex::new(Faults::default()),
             next_handle: AtomicU64::new(1),
             open_sessions: Mutex::new(HashSet::new()),
+            search_calls: AtomicU64::new(0),
         }
     }
 
@@ -80,6 +89,11 @@ impl MockBackend {
                 available: Some(id.get() <= 4),
             })
             .collect()
+    }
+
+    /// `search_recordings` calls so far (cancellation and retry checks).
+    pub fn search_calls(&self) -> u64 {
+        self.search_calls.load(Ordering::SeqCst)
     }
 
     /// Number of live/playback sessions currently open (leak checks).
@@ -151,6 +165,13 @@ impl RecorderBackend for MockBackend {
     }
 
     async fn get_capabilities(&self, _s: &MockSession) -> Result<Capabilities> {
+        if let Some(c) = self.faults().capabilities.clone() {
+            return Ok(Capabilities {
+                is_mock: true,
+                model: Some(MOCK_LABEL.into()),
+                ..c
+            });
+        }
         Ok(Capabilities {
             model: Some(MOCK_LABEL.into()),
             firmware: Some("mock".into()),
@@ -160,6 +181,7 @@ impl RecorderBackend for MockBackend {
             seek: true,
             archive_bounds: self.archive_bounds.is_some(),
             event_kinds: true,
+            verified_live_streams: vec![StreamQuality::Main, StreamQuality::Sub],
             is_mock: true,
             notes: vec!["Synthetic mock backend: not real recorder data".into()],
         })
@@ -175,6 +197,9 @@ impl RecorderBackend for MockBackend {
         ch: ChannelId,
         q: StreamQuality,
     ) -> Result<LiveSource> {
+        if let Some(e) = self.faults().live_error.clone() {
+            return Err(e);
+        }
         match self.channels.iter().find(|c| c.id == ch) {
             Some(c) if c.available != Some(false) => {}
             _ => return Err(BackendError::Unreachable(format!("{ch} has no camera"))),
@@ -207,9 +232,13 @@ impl RecorderBackend for MockBackend {
         q: &RecordingQuery,
         cursor: Option<OpaqueCursor>,
     ) -> Result<RecordingPage> {
+        self.search_calls.fetch_add(1, Ordering::SeqCst);
         let repeat = {
             let mut f = self.faults();
             if let Some(e) = f.fail_next_search.take() {
+                return Err(e);
+            }
+            if let Some(e) = f.search_failures.pop_front() {
                 return Err(e);
             }
             f.repeat_cursor

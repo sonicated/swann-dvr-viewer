@@ -1,3 +1,52 @@
-fn main() {
-    println!("swann-dvr-viewer");
+mod app;
+mod live;
+mod logging;
+mod recordings;
+mod secrets;
+
+use eframe::egui;
+use recorder_core::secrets::PasswordVault;
+use recorder_core::Profile;
+
+fn main() -> eframe::Result<()> {
+    logging::init();
+    tracing::info!("swann-dvr-viewer {}", env!("CARGO_PKG_VERSION"));
+
+    let path = Profile::default_path();
+    // Development only: run with another profile without touching the real one.
+    #[cfg(debug_assertions)]
+    let path = std::env::var_os("SWANN_VIEWER_PROFILE")
+        .map(std::path::PathBuf::from)
+        .or(path);
+    let (profile, startup_error) = match path.as_deref().map(Profile::load) {
+        Some(Ok(p)) => (p, None),
+        Some(Err(e)) => {
+            tracing::warn!("{e}");
+            (Profile::default(), Some(format!("{e}. Using defaults.")))
+        }
+        None => (
+            Profile::default(),
+            Some("No settings directory; settings will not be saved.".into()),
+        ),
+    };
+    let vault = PasswordVault::new(secrets::os_store());
+
+    eframe::run_native(
+        "Swann DVR Viewer",
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size([1280.0, 800.0])
+                .with_min_inner_size([480.0, 320.0]),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            Ok(Box::new(app::App::new(
+                &cc.egui_ctx,
+                profile,
+                path,
+                vault,
+                startup_error,
+            )))
+        }),
+    )
 }

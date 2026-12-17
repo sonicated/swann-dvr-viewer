@@ -2,14 +2,16 @@
 //! retina + OpenH264, see `docs/media/spike-notes.md`).
 //!
 //! A [`Source`] yields H.264 access units (live RTSP or DVR replay) and a
-//! [`VideoDecoder`] turns them into RGBA [`Picture`]s for the UI. Decoding
-//! sits behind the trait so a hardware decoder can be added later.
-//!
-//! Work in progress (task 4.3): the player (play, pause, seek, stop and
-//! frame hand-off on its own thread) is not written yet.
+//! [`VideoDecoder`] turns them into RGBA [`Picture`]s. A [`Player`] runs the
+//! two on its own thread (play, pause, seek, stop) and hands the newest
+//! picture to the UI. Decoding sits behind the trait so a hardware decoder
+//! can be added later.
 
 mod decoder;
 pub mod h264;
+pub mod mp4;
+mod player;
+pub mod rtsp;
 mod source;
 #[cfg(test)]
 mod testing;
@@ -18,6 +20,7 @@ use std::fmt;
 use std::time::Duration;
 
 pub use decoder::{OpenH264Decoder, VideoDecoder, MAX_PIXELS};
+pub use player::{FrameNotify, Pacing, Player, PlayerOptions, PlayerState, PlayerStats};
 pub use source::{MemorySource, Next, Source};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +33,33 @@ pub enum MediaError {
     Unsupported(&'static str),
     #[error("picture {0}x{1} exceeds the size limit")]
     TooLarge(usize, usize),
+    #[error("the recorder rejected the credentials")]
+    Unauthorized,
+    #[error("the account may not open this stream")]
+    Forbidden,
+    #[error("unreachable: {0}")]
+    Unreachable(String),
+    #[error("timed out: {0}")]
+    Timeout(String),
+    /// The recorder no longer holds this footage (overwritten or deleted).
+    #[error("this footage is no longer on the recorder")]
+    Unavailable,
+}
+
+/// Lets the live tile state machine treat auth failures as terminal.
+impl From<MediaError> for recorder_core::BackendError {
+    fn from(e: MediaError) -> Self {
+        use recorder_core::BackendError as B;
+        match e {
+            MediaError::Unauthorized => B::InvalidCredentials,
+            MediaError::Forbidden => B::PermissionDenied("live view".into()),
+            MediaError::Unreachable(m) => B::Unreachable(m),
+            MediaError::Timeout(m) => B::Timeout(m),
+            MediaError::Unavailable => B::RecordingUnavailable,
+            MediaError::Unsupported(m) => B::Unsupported(m.into()),
+            other => B::Protocol(other.to_string()),
+        }
+    }
 }
 
 /// One H.264 access unit (all NAL units of one picture) in Annex-B form.

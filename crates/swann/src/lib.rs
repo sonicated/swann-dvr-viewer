@@ -5,10 +5,13 @@
 //! The login message carries credentials protected only by the keyless
 //! [`ysf`] permutation and must never be logged.
 
+pub mod backend;
 pub mod client;
 pub mod frame;
 pub mod media;
 pub mod msg;
+pub mod replay;
+pub mod rtsp;
 pub mod ysf;
 
 use thiserror::Error;

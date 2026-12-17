@@ -51,12 +51,42 @@ The development tools take the DVR password from the `SWANN_PASSWORD` environmen
 otherwise the probe prompts for it and the media spike reads `probe.local.toml` (git-ignored;
 copy [probe.local.toml.example](probe.local.toml.example)). Never commit either.
 
+The viewer keeps its settings in `profile.json` in the per-user config directory
+(`~/.config/swann-dvr-viewer` on Linux) and never writes the password there; saving it is opt-in
+and uses the OS credential store. Logs go to `~/.local/share/swann-dvr-viewer/logs` on Linux
+(`%LOCALAPPDATA%\swann-dvr-viewer\data\logs` on Windows), rotate daily, keep seven days and are
+redacted. Set `SWANN_VIEWER_LOG` (e.g. `debug`) to change the log level.
+
+### Running the viewer
+
+```sh
+cargo run --release -p viewer
+```
+
+It signs in to the address in the profile (default `192.168.1.100`; edit `profile.json` until the
+settings screen exists) and opens Live View with the selected channels. Debug builds only also
+accept `SWANN_PASSWORD` (used for the session, never saved) and `SWANN_VIEWER_SCREENSHOT=out.ppm`
+(saves the viewer's own window after 10 s), `SWANN_VIEWER_PROFILE=path` (another profile file)
+`SWANN_VIEWER_TAB=recordings` (start on that tab) and `SWANN_VIEWER_PLAY_FIRST=1|yesterday`
+(play the first result, optionally searching yesterday; `yesterday-fullscreen` also enters video fullscreen) for unattended checks.
+
 ### Probe
 
 ```sh
 cargo run -p probe -- live --host <dvr-ip> --channels 1-4
 cargo run -p probe -- archive --host <dvr-ip> --channel 1
+cargo run -p probe -- connect --host <dvr-ip>     # the viewer's Test Connection checks
 ```
+
+### Live tile and hardware tests
+
+```sh
+cargo run --release -p media --example live_tile -- [--channel 1] [--main]
+cargo test -p media --test dvr_live -- --ignored     # opt-in: needs the DVR
+cargo test -p viewer -- --ignored os_store_round_trip   # opt-in: uses the desktop keyring
+```
+
+Both read the password like the media spike and are skipped in CI.
 
 ### Media spike
 
