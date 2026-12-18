@@ -103,8 +103,9 @@ jobs:
             exit 1
           fi
           fingerprint="$(printf '%s\n' "$verification" | \
-            awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {
-              value = $2
+            awk '/certificate SHA-256 digest:/ {
+              value = $0
+              sub(/^.*certificate SHA-256 digest:[[:space:]]*/, "", value)
               gsub(/\r/, "", value)
               print value
               exit
