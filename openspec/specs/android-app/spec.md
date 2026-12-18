@@ -1,8 +1,10 @@
+# android-app Specification
+
 ## Purpose
 
 Defines the Android app: how the viewer's live view, recording search, playback, download and connection features behave on a phone or tablet, and the Android-specific rules for touch, lifecycle, decoding, password storage, files and permissions.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Feature parity with the desktop viewer
 The Android app SHALL provide the setup screen with Test Connection, Settings, Live View and Recordings with the same behaviour as the desktop viewer, as defined by the recorder-connection, live-view, recording-search and recording-playback capabilities, except where this capability defines the touch or platform equivalent. The app SHALL use the same verified recorder protocol and firmware gate as the desktop viewer, and SHALL refuse search and playback on unverified firmware with the same message.
@@ -60,7 +62,7 @@ The app SHALL decode video on the device and SHALL prefer the device's hardware 
 - **THEN** the tile shows stale or reconnecting instead of LIVE, whichever decoder it uses
 
 ### Requirement: Local network operation
-The app SHALL connect only to the configured recorder address and SHALL send no data to any other host, including analytics or crash-reporting services. When the device has no network that can reach the recorder, the app SHALL say that the recorder is unreachable and suggest joining the same Wi-Fi network, rather than retrying silently. The app SHALL request only the permissions needed to reach the recorder on the local network and, if the user opts in, to show download progress notifications.
+The app SHALL connect only to the configured recorder address and SHALL send no data to any other host, including analytics or crash-reporting services. When the device has no network that can reach the recorder, the app SHALL say that the recorder is unreachable and suggest joining the same Wi-Fi network, rather than retrying silently. The app SHALL request only the permissions needed to reach the recorder on the local network and, if the user opts in, to show download progress notifications. AndroidX's app-specific, signature-protected permission for internal broadcast receivers is also permitted; it SHALL NOT grant access to user data or devices.
 
 #### Scenario: On mobile data away from home
 - **WHEN** the app is opened with only a mobile data connection

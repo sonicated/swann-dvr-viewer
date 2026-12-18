@@ -102,7 +102,7 @@ The user picks a folder once with `OpenDocumentTree` (the grant is persisted) or
 
 ### 9. Networking and permissions
 
-Manifest permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, and the local-network permission on Android versions that enforce one for LAN connections. No cleartext HTTP is used (RTSP and port 9000 are raw sockets), so `usesCleartextTraffic="false"`. Before connecting, Kotlin checks `ConnectivityManager`; with no Wi-Fi or Ethernet the unreachable message mentions the local network (`specs/android-app`, Local network operation). Timeouts are the shared 5/15 s defaults.
+Manifest permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, and the local-network permission on Android versions that enforce one for LAN connections. AndroidX also declares an app-specific, signature-protected `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` for internal broadcast receiver compatibility; it grants no access to user data or devices. No cleartext HTTP is used (RTSP and port 9000 are raw sockets), so `usesCleartextTraffic="false"`. Before connecting, Kotlin checks `ConnectivityManager`; with no Wi-Fi or Ethernet the unreachable message mentions the local network (`specs/android-app`, Local network operation). Timeouts are the shared 5/15 s defaults.
 
 ### 10. Build
 
@@ -118,7 +118,7 @@ A new `android` job in `ci.yml`: install the NDK, Rust Android targets and `carg
 
 ## Risks / Trade-offs
 
-- [MediaCodec quirks: some decoders reject the DVR's stream or the 2560×1944 main stream exceeds the device's limits] → Check `MediaCodecInfo` limits before choosing, automatic OpenH264 fallback per stream, and the acceptance run on at least one low-end and one current phone.
+- [MediaCodec quirks: some decoders reject the DVR's stream or the 2560×1944 main stream exceeds the device's limits] → Check `MediaCodecInfo` limits before choosing, automatic OpenH264 fallback per stream, and acceptance on the connected current phone. Low-end-device compatibility remains unverified.
 - [Software decoding of eight tiles on a phone is hot and battery-hungry] → Sub streams only in grids, hidden tiles never decode, streams close in the background; log decode CPU in the acceptance run.
 - [OpenH264 cross-build for the NDK fails or needs patching] → Build it in the first Android task as a spike; if it fails, ship hardware-only decoding with a clear error and keep fallback as a follow-up (specs would need amending).
 - [The extraction changes desktop behaviour] → Extract first, in its own commits, with the existing tests and the desktop acceptance checks before any Android code depends on it.
@@ -134,5 +134,5 @@ No data migration: the desktop app's files are untouched and the Android app sta
 
 ## Open Questions
 
-- The Android application ID (for example `io.github.<owner>.swanndvrviewer`); it only needs to be fixed before the first signed release, because it cannot change afterwards.
+- ~~The Android application ID~~ Settled: `io.github.sonicated.swanndvrviewer` (the demo flavour adds `.demo`, so both install side by side). It cannot change after the first signed release.
 - Whether to also publish per-ABI APKs to save download size; the universal APK is enough for the first release.

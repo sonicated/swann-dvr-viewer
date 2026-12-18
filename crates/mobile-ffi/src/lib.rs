@@ -34,3 +34,15 @@ pub use search::{
 pub use secrets::{PasswordSaved, PasswordStatus, SecretStore, SecretStoreError};
 
 uniffi::setup_scaffolding!();
+
+#[cfg(feature = "demo")]
+#[uniffi::export]
+pub fn demo_open_live_streams() -> u64 {
+    viewer_core::live::open_streams() as u64
+}
+
+#[cfg(feature = "demo")]
+#[uniffi::export]
+pub fn demo_open_playback_sessions() -> u64 {
+    viewer_core::playback::open_sessions() as u64
+}

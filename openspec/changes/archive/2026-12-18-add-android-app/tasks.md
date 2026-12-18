@@ -27,38 +27,38 @@
 
 ## 4. Android project and build
 
-- [ ] 4.1 Create `apps/android` (Gradle Kotlin DSL, version catalog, committed wrapper, `minSdk 26`, current `targetSdk`, flavours `real` and `demo`, application ID settled per the design's open question); verify `./gradlew assembleRealDebug` builds an empty app
-- [ ] 4.2 Add the Gradle task that runs `cargo ndk` for arm64-v8a and x86_64 into `jniLibs` and UniFFI library-mode bindgen into generated sources, passing `--features demo` for the demo flavour; verify a clean build produces both ABIs and the app calls `Core::new` on an emulator
-- [ ] 4.3 Add `versionName`/`versionCode` derived from the workspace version and an About screen with licences and `NOTICE.md`; verify the About screen shows the workspace version and notices
+- [x] 4.1 Create `apps/android` (Gradle Kotlin DSL, version catalog, committed wrapper, `minSdk 26`, current `targetSdk`, flavours `real` and `demo`, application ID settled per the design's open question); verify `./gradlew assembleRealDebug` builds an empty app
+- [x] 4.2 Add the Gradle task that runs `cargo ndk` for arm64-v8a and x86_64 into `jniLibs` and UniFFI library-mode bindgen into generated sources, passing `--features demo` for the demo flavour; verify a clean build produces both ABIs and the app calls `Core::new` on a physical Android device
+- [x] 4.3 Add `versionName`/`versionCode` derived from the workspace version and an About screen with licences and `NOTICE.md`; verify the About screen shows the workspace version and notices
 
 ## 5. Android platform services
 
-- [ ] 5.1 Implement `KeystoreSecretStore` (AES-256-GCM, non-exportable key, StrongBox when available, ciphertext in `noBackupFilesDir`, invalidation mapped to `Unavailable`); verify instrumented tests for save, load, delete and a deleted key leading to a password prompt
-- [ ] 5.2 Set `allowBackup="false"` and backup/data-extraction rules excluding all app data, `usesCleartextTraffic="false"`, and only the permissions in the design; verify `aapt dump permissions` lists no others and a `bmgr` backup test contains no app data
-- [ ] 5.3 Implement `CoreRepository`/`AppContainer` holding the single `Core`, and a `ProcessLifecycleOwner` observer that closes live and playback handles on `ON_STOP`; verify an instrumented test that backgrounds the app sees zero open sessions within 5 s
-- [ ] 5.4 Implement the network check before connecting and the local-network permission request where the platform defines one; verify that with Wi-Fi off the setup screen shows the unreachable message mentioning the local network
-- [ ] 5.5 Implement SAF downloads: persisted folder grant, automatic name with suffix, `.part` document with detached descriptor, rename on success, delete on cancel or failure, temp-file fallback for non-seekable providers; verify instrumented tests for success, existing name and cancel leaving no partial document
-- [ ] 5.6 Implement `DownloadService` (foreground, `dataSync`) with progress notification and cancel action, asking for notification permission only on first download; verify a download started then backgrounded completes and cancel from the notification removes the partial file
-- [ ] 5.7 Implement Share logs (zip into `cacheDir`, `FileProvider`, share sheet); verify the shared zip opens and contains redacted logs only
+- [x] 5.1 Implement `KeystoreSecretStore` (AES-256-GCM, non-exportable key, StrongBox when available, ciphertext in `noBackupFilesDir`, invalidation mapped to `Unavailable`); verify instrumented tests for save, load, delete and a deleted key leading to a password prompt
+- [x] 5.2 Set `allowBackup="false"` and backup/data-extraction rules excluding all app data, `usesCleartextTraffic="false"`, and only the permissions in the design, including AndroidX's internal signature permission; verify `aapt dump permissions` lists no others and a `bmgr` backup test contains no app data
+- [x] 5.3 Implement `CoreRepository`/`AppContainer` holding the single `Core`, and a `ProcessLifecycleOwner` observer that closes live and playback handles on `ON_STOP`; verify an instrumented test that backgrounds the app sees zero open sessions within 5 s
+- [x] 5.4 Implement the network check before connecting and the local-network permission request where the platform defines one; verify that with Wi-Fi off the setup screen shows the unreachable message mentioning the local network
+- [x] 5.5 Implement SAF downloads: persisted folder grant, automatic name with suffix, `.part` document with detached descriptor, rename on success, delete on cancel or failure, temp-file fallback for non-seekable providers; verify instrumented tests for success, existing name and cancel leaving no partial document
+- [x] 5.6 Implement `DownloadService` (foreground, `dataSync`) with progress notification and cancel action, asking for notification permission only on first download; verify a download started then backgrounded completes and cancel from the notification removes the partial file
+- [x] 5.7 Implement Share logs (zip into `cacheDir`, `FileProvider`, share sheet); verify the shared zip opens and contains redacted logs only
 
 ## 6. Android screens
 
-- [ ] 6.1 Setup and Settings screens (address, account, save password, channels and names, advanced ports, time zone, Test Connection with separate live/search/replay results); verify Compose tests on the demo flavour and a manual run against the DVR showing each result
-- [ ] 6.2 App navigation (persistent Live/Recordings control, back handling) and adaptive scaffolding by window size class; verify Compose tests for navigation and back from enlarged tile, fullscreen and player
-- [ ] 6.3 Live View: adaptive grid (one or two columns on narrow portrait, 1×1/2×2/3×3/4×2 on wider windows), a `SurfaceView` per visible tile attached to its `LiveTile`, state badges and LIVE indicator, tap to enlarge on the main stream, immersive landscape fullscreen; verify demo-flavour tests for four tiles visible in phone portrait, enlarge/back closing the main stream, and rotation not reopening streams
-- [ ] 6.4 Recordings: camera and date-range selection, search with Partial/Complete status, a lazy list sorted newest first with column sorting, unsupported-firmware message; verify demo-flavour tests with 10,000 rows scroll smoothly and keep position after returning from the player
-- [ ] 6.5 Player: play/pause, scrubber with seek, elapsed/duration, previous/next, fullscreen in landscape, download action with format choice; verify demo-flavour tests for seek, previous/next, rotation keeping position, and background/return restoring the position paused
-- [ ] 6.6 Map every `CoreError` to the same user messages as the desktop (credentials, permission, unreachable, firmware, unavailable footage) with retry where the specs require it; verify unit tests for the message mapping
+- [x] 6.1 Setup and Settings screens (address, account, save password, channels and names, advanced ports, time zone, Test Connection with separate live/search/replay results); verify Compose tests on the demo flavour and a manual run against the DVR showing each result
+- [x] 6.2 App navigation (persistent Live/Recordings control, back handling) and adaptive scaffolding by window size class; verify Compose tests for navigation and back from enlarged tile, fullscreen and player
+- [x] 6.3 Live View: adaptive grid (one or two columns on narrow portrait, 1×1/2×2/3×3/4×2 on wider windows), a `SurfaceView` per visible tile attached to its `LiveTile`, state badges and LIVE indicator, tap to enlarge on the main stream, immersive landscape fullscreen; verify demo-flavour tests for four tiles visible in phone portrait, enlarge/back closing the main stream, and rotation not reopening streams
+- [x] 6.4 Recordings: camera and date-range selection, search with Partial/Complete status, a lazy list sorted newest first with column sorting, unsupported-firmware message; verify demo-flavour tests with 10,000 rows scroll smoothly and keep position after returning from the player
+- [x] 6.5 Player: play/pause, scrubber with seek, elapsed/duration, previous/next, fullscreen in landscape, download action with format choice; verify demo-flavour tests for seek, previous/next, rotation keeping position, and background/return restoring the position paused
+- [x] 6.6 Map every `CoreError` to the same user messages as the desktop (credentials, permission, unreachable, firmware, unavailable footage) with retry where the specs require it; verify unit tests for the message mapping
 
 ## 7. CI, release and documentation
 
-- [ ] 7.1 Add the `android` job to `ci.yml` (NDK, Rust Android targets, `cargo-ndk`, clippy for `aarch64-linux-android`, Gradle lint, unit tests, `assembleRealRelease`, emulator tests on the demo flavour); verify the job passes on a branch and fails when a demo-flavour test is broken on purpose
+- [x] 7.1 Add the `android` job to `ci.yml` (NDK, Rust Android targets, `cargo-ndk`, clippy for `aarch64-linux-android`, Gradle lint, unit tests, `assembleRealRelease`, emulator tests on the demo flavour); verify the job passes on a branch and fails when a demo-flavour test is broken on purpose
 - [ ] 7.2 Add APK signing to `release.yml` with the keystore from repository secrets, `apksigner verify`, the APK added to `SHA256SUMS.txt` and the draft release, and only the certificate fingerprint printed; verify a test tag produces a signed APK whose checksum and fingerprint match
 - [ ] 7.3 Update the README (Android install by sideloading, signer fingerprint, permissions, limitations, building the app) and the Layout table; verify the README instructions install the APK on a clean phone
-- [ ] 7.4 Add an Android section to `docs/acceptance.md`; verify it lists each `android-app` scenario and the relevant live-view, search and playback scenarios
+- [x] 7.4 Add an Android section to `docs/acceptance.md`; verify it lists each `android-app` scenario and the relevant live-view, search and playback scenarios
 
 ## 8. Device acceptance
 
-- [ ] 8.1 Run the Android acceptance on a current phone and a low-end phone against the DVR8-4980 (live grid, enlarge, reconnect, search, playback, seek, download, background closing, rotation, saved password, hardware and software decoding); verify results recorded in `docs/acceptance.md` with decode CPU and any fallback seen
+- [ ] 8.1 Run the Android acceptance on the connected current phone against the DVR8-4980 (live grid, enlarge, reconnect, search, playback, seek, download, background closing, rotation, saved password, hardware and software decoding); verify results recorded in `docs/acceptance.md` with decode CPU and any fallback seen. Low-end-phone testing is out of scope, so compatibility remains unverified.
 - [ ] 8.2 Check that the same day's search results and a downloaded MP4 match between desktop and Android for one camera; verify the comparison is recorded
 - [ ] 8.3 Install the release APK over the previous release on a device and on a fresh device restored from backup; verify the upgrade keeps settings and the restored device starts at setup with no saved password

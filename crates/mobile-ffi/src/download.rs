@@ -182,6 +182,7 @@ impl Core {
         fd: i32,
         listener: Arc<dyn DownloadListener>,
     ) -> Result<Arc<Download>, CoreError> {
+        let file = file_from_fd(fd)?;
         let inner = self.inner();
         let session = lock(&inner.session)
             .clone()
@@ -190,7 +191,6 @@ impl Core {
             .get(&recording_id)
             .cloned()
             .ok_or(CoreError::RecordingUnavailable)?;
-        let file = file_from_fd(fd)?;
         let ctl = Control::default();
         let (thread_ctl, progress_ctl) = (ctl.clone(), ctl.clone());
         let done = Arc::new(AtomicU32::new(0));

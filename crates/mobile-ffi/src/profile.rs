@@ -1,5 +1,5 @@
-//! The editable settings as plain records for Kotlin. The rest of the
-//! profile (its version, the RTSP path template) is kept as stored.
+//! The editable settings as plain records for Kotlin. The profile version
+//! is kept as stored.
 
 use recorder_core::{ChannelId, Profile};
 
@@ -20,6 +20,7 @@ pub struct ProfileData {
     pub http_port: u16,
     pub client_port: u16,
     pub rtsp_port: u16,
+    pub rtsp_path_template: String,
     /// IANA zone of the recorder, e.g. `Europe/London`.
     pub timezone: String,
     pub username: String,
@@ -35,6 +36,7 @@ impl From<&Profile> for ProfileData {
             http_port: c.http_port,
             client_port: c.client_port,
             rtsp_port: c.rtsp_port,
+            rtsp_path_template: c.rtsp_path_template.clone(),
             timezone: c.timezone.clone(),
             username: p.username.clone(),
             save_password: p.save_password,
@@ -60,6 +62,7 @@ impl ProfileData {
         c.http_port = self.http_port;
         c.client_port = self.client_port;
         c.rtsp_port = self.rtsp_port;
+        c.rtsp_path_template = self.rtsp_path_template;
         c.timezone = self.timezone;
         p.username = self.username;
         p.save_password = self.save_password;
@@ -75,5 +78,24 @@ impl ProfileData {
             message: e.to_string(),
         })?;
         Ok(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rtsp_path_template_round_trips_and_is_validated() {
+        let profile = Profile::default();
+        let mut data = ProfileData::from(&profile);
+        data.rtsp_path_template = "/live/{channel}/{stream}".into();
+        let saved = data.clone().apply(&profile).expect("valid path");
+        assert_eq!(
+            ProfileData::from(&saved).rtsp_path_template,
+            data.rtsp_path_template
+        );
+        data.rtsp_path_template = "/live/{channel}".into();
+        assert!(data.apply(&profile).is_err());
     }
 }

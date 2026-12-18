@@ -1,3 +1,13 @@
 [bindings.kotlin]
 package_name = "io.github.sonicated.swanndvrviewer.core"
 cdylib_name = "mobile_ffi"
+android = true
+
+[bindings.kotlin.rename]
+# UniFFI supplies AutoCloseable.close(); the explicit Rust methods remain
+# available as closeSession(), while close() releases the handle and runs Drop.
+"LiveTile.close" = "close_session"
+"Playback.close" = "close_session"
+"CoreError.Protocol.message" = "detail"
+"CoreError.Profile.message" = "detail"
+"CoreError.Internal.message" = "detail"

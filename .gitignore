@@ -12,3 +12,10 @@
 .env
 *.local.toml
 /dist/
+# Android build output (the wrapper and sources are committed)
+/apps/android/.gradle/
+/apps/android/.kotlin/
+/apps/android/build/
+/apps/android/app/build/
+/apps/android/local.properties
+/apps/android/app/src/main/jniLibs/

@@ -7,9 +7,10 @@ and the recordings on the DVR's own disk, with no vendor client, cloud login or 
 server. It connects to one DVR on the LAN with your own credentials and never changes the
 DVR's configuration.
 
-**Status: pre-release.** Live view, recording search, playback and download work against a
-DVR8-4980 on Windows and Linux. A release is blocked until the full device acceptance run
-passes (see [docs/acceptance.md](docs/acceptance.md) and
+**Status: pre-release.** Desktop live view, recording search, playback and download work against
+a DVR8-4980 on Windows and Linux. Android physical-device acceptance is in progress. A release
+is blocked until the full device acceptance run passes on desktop and Android (see
+[docs/acceptance.md](docs/acceptance.md) and
 [tasks.md](openspec/changes/archive/2026-12-17-swann-dvr-viewer/tasks.md)).
 
 This is an independent project, not affiliated with or endorsed by Swann.
@@ -50,7 +51,8 @@ Portable packages need no installer and no administrator rights. Each release ha
 |---|---|
 | Windows 10/11 x86-64 | `swann-dvr-viewer-<version>-x86_64-pc-windows-msvc.zip` |
 | Linux x86-64 | `swann-dvr-viewer-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| Both | `SHA256SUMS.txt` |
+| Android 8.0+ (arm64-v8a and x86_64) | `swann-dvr-viewer.apk` |
+| All platforms | `SHA256SUMS.txt` |
 
 Check the download before running it:
 
@@ -77,6 +79,39 @@ A desktop session (X11 or Wayland) with OpenGL 3 or OpenGL ES 3 drivers, which a
 distribution provides. Saving the password needs a Secret Service provider (GNOME Keyring or
 KWallet); without one the viewer asks for the password each session. Nothing else: video
 decoding is built into the executable.
+
+### Android (sideload)
+
+Download `swann-dvr-viewer.apk` and `SHA256SUMS.txt` from a GitHub release. The universal APK
+supports 64-bit ARM and x86-64 devices running Android 8.0 or later; there is no Play Store
+listing.
+
+1. Verify the APK against `SHA256SUMS.txt` with `sha256sum -c SHA256SUMS.txt --ignore-missing`
+   (or compare its SHA-256 hash with the matching line in the file).
+2. Open the APK on the device. If Android asks, allow installs from that browser or file
+   manager, then confirm **Install**.
+3. Open Swann DVR Viewer and enter the recorder's address and account. The phone must be on a
+   network that can reach the DVR.
+
+**Release signing certificate SHA-256:** `f7c36e19b978aa6589798eca17f61e0c2d696239fbc93e316b3a7082b027d32e`.
+Before installing a release, compare its certificate fingerprint (from
+`apksigner verify --print-certs swann-dvr-viewer.apk`) with the fingerprint published here and
+in the release notes.
+
+The app uses the local network only; it has no remote-access service, analytics or crash
+reporting. Its Android permissions are `INTERNET`, `ACCESS_NETWORK_STATE` and
+`ACCESS_LOCAL_NETWORK` for recorder connectivity, `FOREGROUND_SERVICE` and
+`FOREGROUND_SERVICE_DATA_SYNC` for a download that continues in the background, and
+`POST_NOTIFICATIONS` for optional download progress notifications (requested when first needed).
+It does not request location, camera, microphone, contacts or storage-wide access. Downloads
+are saved to a folder chosen through Android's file picker.
+
+Saved passwords are opt-in and encrypted with a non-exportable Android Keystore key. App data
+is excluded from cloud and device-transfer backups. Live streams and playback close when the
+app leaves the foreground; downloads may continue. Unsupported recorder firmware is not
+enabled for search or playback. Android playback has no audio, and software-decoding fallback
+can use more battery and CPU than hardware decoding. Physical-phone acceptance remains
+incomplete; see [docs/acceptance.md](docs/acceptance.md) for completed and outstanding checks.
 
 ## First run
 
@@ -173,6 +208,7 @@ authenticated addresses), rotate daily and are kept for seven days. Settings are
 | Path | Contents |
 |---|---|
 | `apps/viewer` | The desktop application (egui/eframe) |
+| `apps/android` | Native Kotlin/Compose Android app, with real and demo build variants |
 | `crates/recorder-core` | Backend-independent model: channels, time, search, live sessions |
 | `crates/swann` | Swann DVR client (port-9000 archive protocol); parser fuzz targets in `fuzz/` |
 | `crates/media` | H.264 decoding (OpenH264) and frame hand-off to the UI |
@@ -205,6 +241,32 @@ cargo run --release -p viewer
 
 Windows builds link the C runtime statically (`.cargo/config.toml`), so the executable needs no
 Visual C++ Redistributable.
+
+### Android development
+
+Building the Android app requires JDK 17, Android SDK 37.1 and the NDK, `cargo-ndk`,
+`cargo-about`, and the `aarch64-linux-android` and `x86_64-linux-android` Rust targets. From
+`apps/android`, run:
+
+```sh
+./gradlew assembleRealDebug
+./gradlew assembleDemoDebug
+./gradlew assembleRealRelease
+```
+
+The first command builds the real development app, the second builds the synthetic backend, and
+the third produces an unsigned release APK. Both variants generate dependency notices; demo
+builds are not attached to releases. The release workflow signs the real APK using
+repository-held signing secrets. Android builds currently require a stable
+`major.minor.patch` workspace version.
+
+On a memory-constrained machine, limit concurrency, for example:
+
+```sh
+CARGO_BUILD_JOBS=1 ./gradlew --no-daemon --max-workers=1 \
+  -Pkotlin.compiler.execution.strategy=in-process \
+  '-Dorg.gradle.jvmargs=-Xmx1536m -Dfile.encoding=UTF-8' assembleRealDebug
+```
 
 ### Packaging
 

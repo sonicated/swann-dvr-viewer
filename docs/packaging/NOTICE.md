@@ -5,17 +5,18 @@
 Swann DVR Viewer is licensed under either of the MIT licence (`LICENSE-MIT`) or the Apache
 License 2.0 (`LICENSE-APACHE`), at your option.
 
-The executable includes third-party open-source components. Their licences and copyright
-notices are in `THIRD-PARTY-LICENSES.html`. Notable components:
+The application includes third-party open-source components. Desktop packages include
+`THIRD-PARTY-LICENSES.html`; Android displays dependency notices on its About screen.
+Notable components include:
 
 - **OpenH264** (Cisco Systems, BSD-2-Clause), compiled from source into the executable for
   H.264 video decoding.
 - **retina** (MIT/Apache-2.0), RTSP client for live video.
-- **egui / eframe** (MIT/Apache-2.0), user interface, with the Ubuntu (Ubuntu Font Licence)
+- **egui / eframe** (MIT/Apache-2.0), desktop user interface, with the Ubuntu (Ubuntu Font Licence)
   and Noto/Hack (SIL OFL 1.1) fonts.
 
 Components under the Mozilla Public License 2.0 are used unmodified; their source code is
-available from crates.io under the names and versions listed in `THIRD-PARTY-LICENSES.html`.
+available from crates.io under the names and versions listed in the dependency notices.
 
 ## H.264 patents
 

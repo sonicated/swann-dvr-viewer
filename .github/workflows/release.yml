@@ -39,9 +39,85 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  android:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK and build tools
+        run: |
+          sdkmanager --install "ndk;28.2.13676358" "build-tools;37.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release APK
+        working-directory: apps/android
+        run: ./gradlew assembleRealRelease
+      - name: Sign, verify, and checksum APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || \
+                -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::Android signing secrets are not configured"
+            exit 1
+          fi
+
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          apk="$RUNNER_TEMP/swann-dvr-viewer.apk"
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          trap 'rm -f "$keystore"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$apk" \
+            apps/android/app/build/outputs/apk/real/release/app-real-release-unsigned.apk
+          "$apksigner" verify "$apk"
+
+          verification="$("$apksigner" verify --print-certs "$apk")"
+          fingerprint="$(printf '%s\n' "$verification" | \
+            sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [[ -z "$fingerprint" ]]; then
+            echo "::error::Could not read the Android signing certificate fingerprint"
+            exit 1
+          fi
+          echo "Android signing certificate SHA-256: $fingerprint"
+
+          mkdir -p dist
+          cp "$apk" dist/swann-dvr-viewer.apk
+          (cd dist && sha256sum swann-dvr-viewer.apk > swann-dvr-viewer.apk.sha256)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package-android
+          path: |
+            dist/swann-dvr-viewer.apk
+            dist/swann-dvr-viewer.apk.sha256
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: [package, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -56,4 +132,5 @@ jobs:
           files: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.apk
             dist/SHA256SUMS.txt
