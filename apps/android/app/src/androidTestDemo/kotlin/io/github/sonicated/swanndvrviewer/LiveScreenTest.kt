@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +25,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,15 +65,33 @@ class LiveScreenTest {
                             }
                         },
                     ) {
-                        Box(Modifier.size(width = 360.dp, height = 600.dp)) {
-                            LiveScreen(
-                                profile = profile,
-                                model = model,
-                                expanded = false,
-                                onSettings = {},
-                                onAbout = {},
-                                onFullscreenChange = { fullscreen.value = it },
-                            )
+                        Box(
+                            Modifier.size(
+                                width = 360.dp,
+                                height = if (!landscape.value) {
+                                    600.dp
+                                } else if (fullscreen.value) {
+                                    200.dp
+                                } else {
+                                    300.dp
+                                },
+                            ).testTag("live-viewport"),
+                        ) {
+                            AdaptiveNavigationScaffold(
+                                selectedTab = ViewerTab.Live,
+                                expanded = landscape.value,
+                                onTabSelected = {},
+                                navigationVisible = !fullscreen.value,
+                            ) {
+                                LiveScreen(
+                                    profile = profile,
+                                    model = model,
+                                    expanded = landscape.value,
+                                    onSettings = {},
+                                    onAbout = {},
+                                    onFullscreenChange = { fullscreen.value = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -83,15 +103,29 @@ class LiveScreenTest {
 
             compose.onNodeWithTag("live-tile-1").performClick()
             compose.waitUntil(20_000) { demoOpenLiveStreams() == 1uL }
+            compose.runOnUiThread { landscape.value = true }
+            compose.waitUntil(20_000) {
+                fullscreen.value && demoOpenLiveStreams() == 1uL
+            }
+            assertFullscreenTileFits()
+            compose.runOnUiThread { landscape.value = false }
+            compose.waitUntil(20_000) {
+                !fullscreen.value && demoOpenLiveStreams() == 1uL
+            }
+            compose.onNodeWithTag("live-tile-2").assertDoesNotExist()
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             compose.waitUntil(20_000) { demoOpenLiveStreams() == 4uL }
             assertEquals(4uL, demoOpenLiveStreams())
 
             compose.runOnUiThread { landscape.value = true }
-            compose.onNodeWithTag("live-tile-1").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("live-tile-1").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertTrue("Landscape tile selection must enter fullscreen", fullscreen.value)
             compose.waitUntil(20_000) {
                 fullscreen.value && demoOpenLiveStreams() == 1uL
             }
+            assertFullscreenTileFits()
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             compose.waitUntil(20_000) {
                 !fullscreen.value && demoOpenLiveStreams() == 4uL
@@ -101,5 +135,22 @@ class LiveScreenTest {
             core.close()
             root.deleteRecursively()
         }
+    }
+
+    private fun assertFullscreenTileFits() {
+        compose.onNodeWithTag("live-tile-1").assertIsDisplayed()
+        compose.onNodeWithTag("live-tile-2").assertDoesNotExist()
+        compose.onNodeWithTag("viewer-navigation-bar").assertDoesNotExist()
+        compose.onNodeWithTag("viewer-navigation-rail").assertDoesNotExist()
+        val viewport = compose.onNodeWithTag("live-viewport").fetchSemanticsNode().boundsInRoot
+        val tile = compose.onNodeWithTag("live-tile-1").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Tile must fit in the viewport: $tile / $viewport",
+            tile.left >= viewport.left && tile.top >= viewport.top &&
+                tile.right <= viewport.right && tile.bottom <= viewport.bottom,
+        )
+        assertEquals(16f / 9f, tile.width / tile.height, 0.02f)
+        val expectedHeight = minOf(viewport.height, viewport.width * 9f / 16f)
+        assertEquals(expectedHeight, tile.height, 2f)
     }
 }

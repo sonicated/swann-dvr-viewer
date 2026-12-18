@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
@@ -237,10 +239,8 @@ internal fun AdaptiveNavigationScaffold(
     navigationVisible: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (!navigationVisible) {
-        Box(Modifier.fillMaxSize()) { content() }
-    } else if (expanded) {
-        Row(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxSize()) {
+        if (navigationVisible && expanded) {
             NavigationRail(Modifier.testTag("viewer-navigation-rail")) {
                 ViewerTab.entries.forEach { tab ->
                     NavigationRailItem(
@@ -251,20 +251,25 @@ internal fun AdaptiveNavigationScaffold(
                     )
                 }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) { content() }
         }
-    } else {
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            contentWindowInsets = if (navigationVisible) {
+                ScaffoldDefaults.contentWindowInsets
+            } else {
+                WindowInsets(0, 0, 0, 0)
+            },
             bottomBar = {
-                NavigationBar(Modifier.testTag("viewer-navigation-bar")) {
-                    ViewerTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = selectedTab == tab,
-                            onClick = { onTabSelected(tab) },
-                            icon = { Text(tab.name.first().toString()) },
-                            label = { Text(stringResource(tab.label)) },
-                        )
+                if (navigationVisible && !expanded) {
+                    NavigationBar(Modifier.testTag("viewer-navigation-bar")) {
+                        ViewerTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == tab,
+                                onClick = { onTabSelected(tab) },
+                                icon = { Text(tab.name.first().toString()) },
+                                label = { Text(stringResource(tab.label)) },
+                            )
+                        }
                     }
                 }
             },

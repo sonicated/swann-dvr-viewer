@@ -27,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,6 +168,23 @@ internal fun LiveScreen(
             }
             if (visibleCameras.isEmpty()) {
                 Text(stringResource(R.string.no_selected_cameras), Modifier.padding(16.dp))
+            } else if (enlarged != null) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val camera = visibleCameras.single()
+                    key(camera.id, foregroundEpoch) {
+                        LiveCameraTile(
+                            camera = camera,
+                            update = updates[camera.id],
+                            surfaceError = surfaceErrors[camera.id],
+                            onClick = {},
+                            onSurfaceCreated = { model.attachSurface(camera.id, true, it) },
+                            onSurfaceDestroyed = { model.detachSurface(camera.id, true, it) },
+                        )
+                    }
+                }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -176,18 +194,15 @@ internal fun LiveScreen(
                 ) {
                     items(
                         items = visibleCameras,
-                        key = { "${it.id}:${enlarged != null}:$foregroundEpoch" },
+                        key = { "${it.id}:$foregroundEpoch" },
                     ) { camera ->
-                        val isEnlarged = enlarged != null
                         LiveCameraTile(
                             camera = camera,
                             update = updates[camera.id],
                             surfaceError = surfaceErrors[camera.id],
-                            onClick = {
-                                if (!isEnlarged) enlargedChannel = camera.id.toInt()
-                            },
-                            onSurfaceCreated = { model.attachSurface(camera.id, isEnlarged, it) },
-                            onSurfaceDestroyed = { model.detachSurface(camera.id, isEnlarged, it) },
+                            onClick = { enlargedChannel = camera.id.toInt() },
+                            onSurfaceCreated = { model.attachSurface(camera.id, false, it) },
+                            onSurfaceDestroyed = { model.detachSurface(camera.id, false, it) },
                         )
                     }
                 }

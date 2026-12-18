@@ -24,6 +24,8 @@ This is an independent project, not affiliated with or endorsed by Swann.
 - **Live video:** View selected channels in 1×1, 2×2, 3×3 or 4×2 desktop layouts. Desktop tiles
   use the sub stream; opening a tile switches to its main stream. Each tile reports connection
   state and reconnects independently. Android adapts the grid to the available screen width.
+  Tap an Android tile for its main stream; landscape fits the enlarged video to the available
+  screen without cropping. Rotation keeps the selected camera, and Back returns to the grid.
 - **Recordings:** Search the DVR archive by camera and date range. Results are combined and
   sorted by start time, and can be sorted by column. Playback supports pause, seek, previous and
   next recording, and fullscreen. The recorder's own clock is used for displayed times.
@@ -70,7 +72,7 @@ Portable packages need no installer and no administrator rights. Each release ha
 Check the download before running it:
 
 ```powershell
-Get-FileHash .\swann-dvr-viewer-0.1.4-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash .\swann-dvr-viewer-0.1.5-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 ```sh
