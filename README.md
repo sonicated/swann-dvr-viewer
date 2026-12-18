@@ -2,36 +2,41 @@
 
 <h1 align="center">Swann DVR Viewer</h1>
 
-A lightweight native desktop viewer for the Swann DVR8-4980 on Windows and Linux: live video
-and the recordings on the DVR's own disk, with no vendor client, cloud login or recording
-server. It connects to one DVR on the LAN with your own credentials and never changes the
-DVR's configuration.
+Swann's viewer did not work on Linux, so I built my own.
 
-**Status: pre-release.** Desktop live view, recording search, playback and download work against
-a DVR8-4980 on Windows and Linux. Android physical-device acceptance is in progress. A release
-is blocked until the full device acceptance run passes on desktop and Android (see
-[docs/acceptance.md](docs/acceptance.md) and
-[tasks.md](openspec/changes/archive/2026-12-17-swann-dvr-viewer/tasks.md)).
+Swann DVR Viewer is a desktop and Android client for the DVR8-4980. It connects directly to one
+recorder on the local network to show live video, search and play recordings stored on the DVR,
+and download clips. It does not change recorder settings or send data to a cloud service.
+
+**Status: pre-release.** Hardware validation is incomplete; some desktop and Android scenarios
+remain outstanding, and low-end Android compatibility has not been tested. See the
+[acceptance results](docs/acceptance.md) and the
+[Android change task list](openspec/changes/archive/2026-12-18-add-android-app/tasks.md).
 
 This is an independent project, not affiliated with or endorsed by Swann.
 
-![Live View: eight cameras in a 4×2 grid](docs/images/live-grid.png)
+## Functionality
 
-## Why use it
+- **Connection and profile:** Configure the recorder address, account, ports, RTSP path and
+  time zone. Test Connection checks authentication, live view, search and playback separately.
+  Profiles store camera selection and names. The viewer uses read-only recorder access.
+- **Live video:** View selected channels in 1×1, 2×2, 3×3 or 4×2 desktop layouts. Desktop tiles
+  use the sub stream; opening a tile switches to its main stream. Each tile reports connection
+  state and reconnects independently. Android adapts the grid to the available screen width.
+- **Recordings:** Search the DVR archive by camera and date range. Results are combined and
+  sorted by start time, and can be sorted by column. Playback supports pause, seek, previous and
+  next recording, and fullscreen. The recorder's own clock is used for displayed times.
+- **Downloads:** Save a recording as MP4 or the original H.264 stream. Android uses the system
+  file picker for the destination and can continue a download in the background with a
+  progress/cancel notification.
+- **Privacy and diagnostics:** Connections go directly to the configured recorder on the local
+  network. There is no cloud account, remote-access service, analytics or crash reporting.
+  Password saving is opt-in and uses the operating system credential store (Android Keystore on
+  Android); logs redact passwords and authenticated addresses.
 
-- **All your cameras at a glance.** 1×1, 2×2, 3×3 or 4×2 grids on the low-bandwidth sub stream;
-  double-click any camera for the full-resolution main stream, F11 for fullscreen.
-- **The DVR's own recordings, on your PC.** Search every camera at once by day or date range,
-  play with pause, seek and previous/next, and download a clip as MP4 or the original H.264.
-- **Honest status.** Each tile says whether it is live, stale, reconnecting or failed, and
-  reconnects on its own. A frozen picture is never shown as LIVE.
-- **Nothing to install, nothing in the cloud.** One portable executable for Windows or Linux,
-  no administrator rights, no vendor client, no account. It talks only to your DVR on your LAN.
-- **Read-only and careful with your password.** It never changes the DVR's settings. The
-  password stays in memory or, if you choose, in the system credential store, and is redacted
-  from logs.
-- **Small and quick.** Native Rust with built-in software decoding; a grid of sub streams uses a
-  few percent of one CPU core per camera.
+## Screenshots
+
+![Desktop Live View showing eight cameras in a 4×2 grid](docs/images/live-grid.png)
 
 | Enlarged camera | Recordings: search, play and download |
 |---|---|
@@ -39,9 +44,15 @@ This is an independent project, not affiliated with or endorsed by Swann.
 
 <p align="center"><img src="docs/images/settings.png" width="420" alt="Settings: recorder address, account and camera names"></p>
 
-*The screenshots come from the viewer's demo mode (`--features demo`, see
-[Demo mode](#demo-mode)). The camera pictures are drawn cartoon scenes stamped "DEMO", not
-real footage, and the recordings are made up.*
+Android screens:
+
+| Live View | Recording search | Playback |
+|---|---|---|
+| <img src="docs/images/android-live.png" width="220" alt="Android Live View with synthetic camera tiles"> | <img src="docs/images/android-recordings.png" width="220" alt="Android recording search results"> | <img src="docs/images/android-playback.png" width="220" alt="Android playback with seek and download controls"> |
+
+*Desktop screenshots use desktop demo mode (`--features demo`); Android screenshots were
+captured from the Android demo variant on an emulator. Their camera scenes and recordings are
+synthetic, not DVR footage.*
 
 ## Download and run
 
@@ -159,6 +170,11 @@ the internet.
   H.264 stream.
 - Switching between the tabs keeps your search, results and position; live streams close while
   Recordings is shown.
+- **Android controls**: the bottom navigation bar (or navigation rail on wider screens) switches
+  between Live and Recordings. Tap a live tile to enlarge it; use system Back to return. The
+  portrait grid uses one or two columns, while wider layouts offer 1×1, 2×2, 3×3 and 4×2
+  presets. Rotation preserves the current view and playback position. Live and playback
+  sessions close when the app leaves the foreground; an active download may continue.
 
 Times are shown as the recorder's own clock, which is what the DVR's screen and the Swann app
 show. If the recorder's clock is wrong, the viewer shows the same wrong time.
