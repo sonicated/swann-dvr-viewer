@@ -29,7 +29,7 @@ jobs:
       - run: cargo test --workspace --locked
       - name: Package
         shell: bash
-        run: scripts/package.sh
+        run: bash scripts/package.sh
       - uses: actions/upload-artifact@v6
         with:
           name: package-${{ matrix.os }}
