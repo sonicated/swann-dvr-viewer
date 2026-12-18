@@ -70,7 +70,7 @@ Portable packages need no installer and no administrator rights. Each release ha
 Check the download before running it:
 
 ```powershell
-Get-FileHash .\swann-dvr-viewer-0.1.2-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash .\swann-dvr-viewer-0.1.3-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 ```sh

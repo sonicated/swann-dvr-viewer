@@ -26,7 +26,7 @@ jobs:
       - name: No sensitive files
         shell: bash
         run: scripts/check-no-sensitive-files.sh
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked -- --test-threads=1
       - name: Package
         shell: bash
         run: bash scripts/package.sh
@@ -97,11 +97,21 @@ jobs:
             apps/android/app/build/outputs/apk/real/release/app-real-release-unsigned.apk
           "$apksigner" verify "$apk"
 
-          verification="$("$apksigner" verify --print-certs "$apk")"
+          if ! verification="$("$apksigner" verify --print-certs "$apk" 2>&1)"; then
+            echo "::error::Could not inspect the Android signing certificate"
+            printf '%s\n' "$verification"
+            exit 1
+          fi
           fingerprint="$(printf '%s\n' "$verification" | \
-            sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-          if [[ -z "$fingerprint" ]]; then
+            awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {
+              value = $2
+              gsub(/\r/, "", value)
+              print value
+              exit
+            }' | tr -d ':')"
+          if [[ ! "$fingerprint" =~ ^[[:xdigit:]]{64}$ ]]; then
             echo "::error::Could not read the Android signing certificate fingerprint"
+            printf '%s\n' "$verification"
             exit 1
           fi
           echo "Android signing certificate SHA-256: $fingerprint"
