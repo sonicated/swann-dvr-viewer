@@ -21,11 +21,11 @@
     <string name="connection_failed">Connection failed: %1$s</string>
     <string name="error_invalid_credentials">The recorder rejected the username or password. Check them and try again; no automatic retry will be made.</string>
     <string name="error_permission_denied">Signed in, but this account is not allowed to use %1$s.</string>
-    <string name="error_unreachable">Cannot reach the recorder (%1$s). Check the address, ports and network.</string>
+    <string name="error_unreachable">Cannot reach the recorder (%1$s). Check the address, ports, network, or VPN route.</string>
     <string name="error_unsupported_firmware">This recorder\'s firmware is not supported: %1$s.</string>
     <string name="error_unsupported">operation not supported by this recorder: %1$s</string>
     <string name="error_recording_unavailable">recording is no longer available (overwritten or deleted)</string>
-    <string name="error_timeout">The recorder did not answer in time (%1$s).</string>
+    <string name="error_timeout">The recorder did not answer in time (%1$s). Check the address, ports, network, or VPN route.</string>
     <string name="error_cancelled">Operation cancelled.</string>
     <string name="error_protocol">protocol error: %1$s</string>
     <string name="error_profile">settings: %1$s</string>
@@ -104,7 +104,6 @@
     <string name="live_result">Live: %1$s</string>
     <string name="search_result">Search: %1$s</string>
     <string name="replay_result">Replay: %1$s</string>
-    <string name="local_network_unreachable">Recorder unreachable. Join the same Wi-Fi or local network as your recorder.</string>
     <string name="local_network_permission_denied">Local network access is required to connect. Allow it in app settings and try again.</string>
     <string name="download_folder">Download folder</string>
     <string name="no_download_folder">No download folder selected</string>

@@ -5,13 +5,14 @@
 Swann's viewer did not work on Linux, so I built my own.
 
 Swann DVR Viewer is a desktop and Android client for the DVR8-4980. It connects directly to one
-recorder on the local network to show live video, search and play recordings stored on the DVR,
-and download clips. It does not change recorder settings or send data to a cloud service.
+recorder over an available network route—on the local network or through a VPN—to show live
+video, search and play recordings stored on the DVR, and download clips. It does not change
+recorder settings or send data to a cloud service.
 
 **Status: pre-release.** Hardware validation is incomplete; some desktop and Android scenarios
 remain outstanding, and low-end Android compatibility has not been tested. See the
 [acceptance results](docs/acceptance.md) and the
-[Android change task list](openspec/changes/archive/2026-12-18-add-android-app/tasks.md).
+[VPN routing change task list](openspec/changes/allow-vpn-and-cellular-access/tasks.md).
 
 This is an independent project, not affiliated with or endorsed by Swann.
 
@@ -30,7 +31,8 @@ This is an independent project, not affiliated with or endorsed by Swann.
   file picker for the destination and can continue a download in the background with a
   progress/cancel notification.
 - **Privacy and diagnostics:** Connections go directly to the configured recorder on the local
-  network. There is no cloud account, remote-access service, analytics or crash reporting.
+  network or through a VPN that routes to it. There is no cloud account, remote-access service,
+  analytics or crash reporting.
   Password saving is opt-in and uses the operating system credential store (Android Keystore on
   Android); logs redact passwords and authenticated addresses.
 
@@ -68,7 +70,7 @@ Portable packages need no installer and no administrator rights. Each release ha
 Check the download before running it:
 
 ```powershell
-Get-FileHash .\swann-dvr-viewer-0.1.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash .\swann-dvr-viewer-0.1.1-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 ```sh
@@ -101,16 +103,19 @@ listing.
    (or compare its SHA-256 hash with the matching line in the file).
 2. Open the APK on the device. If Android asks, allow installs from that browser or file
    manager, then confirm **Install**.
-3. Open Swann DVR Viewer and enter the recorder's address and account. The phone must be on a
-   network that can reach the DVR.
+3. Open Swann DVR Viewer and enter the recorder's address and account. The phone must be on the
+   recorder's local network or connected to a VPN that routes the recorder address. A VPN
+   configured on the phone can provide that route over another Wi-Fi network or cellular data;
+   the viewer does not configure the VPN.
 
 **Release signing certificate SHA-256:** `f7c36e19b978aa6589798eca17f61e0c2d696239fbc93e316b3a7082b027d32e`.
 Before installing a release, compare its certificate fingerprint (from
 `apksigner verify --print-certs swann-dvr-viewer.apk`) with the fingerprint published here and
 in the release notes.
 
-The app uses the local network only; it has no remote-access service, analytics or crash
-reporting. Its Android permissions are `INTERNET`, `ACCESS_NETWORK_STATE` and
+The app contacts only the configured recorder address, using the local network or the device's
+existing VPN route; it does not set up a VPN or provide a remote-access service, analytics or
+crash reporting. Its Android permissions are `INTERNET`, `ACCESS_NETWORK_STATE` and
 `ACCESS_LOCAL_NETWORK` for recorder connectivity, `FOREGROUND_SERVICE` and
 `FOREGROUND_SERVICE_DATA_SYNC` for a download that continues in the background, and
 `POST_NOTIFICATIONS` for optional download progress notifications (requested when first needed).
@@ -154,8 +159,8 @@ options below.
 | RTSP path template | `/{channel}/{stream}` | `{channel}` becomes `ch01`–`ch08`, `{stream}` `0` (main) or `1` (sub) |
 | Recorder time zone | `Europe/London` | How the recorder's clock times are converted |
 
-The viewer only talks to the recorder on your local network. Do not forward these ports to
-the internet.
+The viewer connects to the configured recorder address on the local network or through a VPN
+that routes to it. Do not forward DVR ports directly to the internet.
 
 ## Using the viewer
 
@@ -207,7 +212,7 @@ Known limitations:
 |---|---|
 | "rejected the username or password" | Typing, and that the account is enabled on the DVR. The viewer does not retry, so a lockout is not triggered by it |
 | "not allowed to use …" | The account lacks live or playback permission on the DVR |
-| "Cannot reach the recorder" | Address, that the PC is on the same network, ports 9000 and 554, and any firewall or VPN in between |
+| "Cannot reach the recorder" | Address, whether the device can reach the DVR through its current network or VPN, ports 9000 and 554, and any firewall in between |
 | "firmware is not supported" | Search and playback are only enabled on verified firmware (above) |
 | A tile stays black but LIVE | That channel has no camera (see limitations) |
 | Times are an hour out | The recorder's own clock or time-zone setting; check it in the DVR menu |

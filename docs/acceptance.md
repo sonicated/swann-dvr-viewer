@@ -159,3 +159,14 @@ automatic rotation were restored after testing.
 | Downloaded file plays elsewhere | Pass — opened in the phone's built-in Video Player |
 | Cancelled download | Not run on phones |
 | Name already taken | Not run on phones |
+
+### VPN routing — current phone, 2026-12-18
+
+Checks used an isolated real-debug app on the current Samsung SM-S938B (Android 17). At the
+time, the release-signed app and its data were left untouched; no older phones were tested.
+
+| Route | Result | Evidence |
+|---|---|---|
+| External Wi-Fi with VPN | **Not run** | External Wi-Fi was unavailable during this session. |
+| Cellular with VPN | **Pass** | The phone showed cellular and an active VPN; all four DVR channels stayed LIVE, with timestamps advancing in successive screenshots. |
+| Cellular with VPN disconnected | **Pass** | OpenVPN showed disconnected and cellular remained active. The viewer reported a client-port timeout and displayed: “Check the address, ports, network, or VPN route.” |

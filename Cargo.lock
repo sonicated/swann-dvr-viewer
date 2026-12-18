@@ -2388,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "eframe",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "media-spike"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "futures",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "mobile-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "jni-sys 0.3.1",
@@ -3297,7 +3297,7 @@ checksum = "9a65843dfefbafd3c879c683306959a6de478443ffe9c9adf02f5976432402d7"
 
 [[package]]
 name = "probe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "recorder-core",
@@ -3410,7 +3410,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recorder-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3985,7 +3985,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "swann"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -4067,7 +4067,7 @@ dependencies = [
 
 [[package]]
 name = "test-support"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4590,7 +4590,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "directories",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "viewer-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "media",
