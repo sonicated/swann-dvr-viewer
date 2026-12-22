@@ -182,13 +182,13 @@ treated as UTC.
 
 ## Observations to follow up
 
-1. **Recorder clock:** the live frame clock read **+3601 s** against the PC clock (task 3.6). In
-   December the UK is on GMT, so the recorder's wall clock appears to be one hour ahead: probably a
-   DST or time-zone setting on the DVR. The owner confirms the recorder clock is an hour ahead and
-   was never changed by them, so this is the recorder's own setting (factory time zone or DST rule).
-   The app must not assume the PC and recorder agree: it shows recorder wall-clock time, which is
-   what the DVR's own screen and VMS show, and should warn when the measured skew is large. Recheck
-   after the March BST change to see whether the offset follows DST.
+1. **Recorder clock (resolved):** during development the live frame clock read **+3601 s** against
+   the PC clock (task 3.6): the recorder's wall clock was an hour ahead of UK time (GMT in
+   December), from its own factory time-zone or DST setting. The recorder clock has since been
+   corrected and now agrees with UK local time. Nothing in the app depended on the offset: it never
+   assumes the PC and recorder agree, and shows recorder wall-clock time, which is what the DVR's
+   own screen and VMS show. Still worth checking after the March BST change that the recorder
+   follows DST.
 2. 439, 626 and the 890 status replies are not decoded and **not required** (below). 890/611
    contains channel names and is likely the per-channel status (video loss), which would fix
    live.md finding 1. To be decoded with live view work.
@@ -258,11 +258,12 @@ Not reproducible on this recorder and covered by unit and mock tests instead: pe
 ## Archive bounds (task 7.6), 2026-12-16
 
 `SwannBackend::get_archive_bounds` walks the calendar (111/102) back one month per request, as
-verified above, starting a couple of days past the PC's date (the DVR clock ran about an hour
-ahead of the PC on 2026-12-16), and stops after three empty months once footage is found (at most
-60 months). Bounds are the first day with recordings, from local midnight, to the end of the last
-such day. `cargo test -p swann --test dvr_archive -- --ignored` on the test recorder: bounds
-14–16 Dec 2026 (recorder days), found in under 0.1 s; a search of the week before the first day
+verified above, starting a couple of days past the PC's date (a margin for any difference
+between the two clocks; the DVR clock ran an hour ahead of the PC on 2026-12-16, since
+corrected), and stops after three empty months once footage is found (at most 60 months).
+Bounds are the first day with recordings, from local midnight, to the end of the last such day.
+`cargo test -p swann --test dvr_archive -- --ignored` on the test recorder: bounds 14–16 Dec
+2026 (recorder days), found in under 0.1 s; a search of the week before the first day
 returned nothing, the first and last days returned 100 and 167 records. "All retained footage"
 searches from the first day to whichever is later, the last day or the PC's current time.
 
